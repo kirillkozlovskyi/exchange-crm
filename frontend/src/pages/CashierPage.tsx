@@ -7,7 +7,10 @@ import OperationForm from '../components/cashier/OperationForm';
 import OperationsList from '../components/cashier/OperationsList';
 import TransferPanel from '../components/cashier/TransferPanel';
 import { fmtMoney } from '../lib/format';
-import { SOURCE_CATEGORIES, ADJUST_SOURCE, CASHBACK_SOURCE, EXPENSE_SOURCE } from '../lib/cash-movement-sources';
+import {
+  SOURCE_CATEGORIES, ADJUST_SOURCE, CASHBACK_SOURCE, EXPENSE_SOURCE,
+  INCOME_SOURCE, INCOME_CATEGORIES,
+} from '../lib/cash-movement-sources';
 import OpenShiftForm from '../components/cashier/OpenShiftForm';
 import CloseShiftForm from '../components/cashier/CloseShiftForm';
 import Flag from '../components/Flag';
@@ -77,7 +80,20 @@ export default function CashierPage() {
 
   // Передачі та сповіщення
   const [pendingCount, setPendingCount] = useState(0);
-  const [notifications, setNotifications] = useState<{ id: number; message: string }[]>([]);
+  const [notifications, setNotifications] = useState<{ id: number; message: string; kind?: string | null }[]>([]);
+
+  // ── Сигнал про зміну курсу адміном ────────────────────────────────────────
+  // Курси й так перечитуються кожні 15 с, але робили це ТИХО: касир міг
+  // порахувати наступну угоду за старим курсом і дізнатися про зміну вже з
+  // розбіжності у звіті. Тепер каса про це чує (звук) і бачить (плашка з
+  // «було → стало»), поки касир її не закриє.
+  const prevRatesRef = useRef<Record<string, [number, number]> | null>(null);
+  // Сигнал лише на ВІДКРИТІЙ зміні: на порожньому екрані він нікому не потрібен.
+  // Через ref, щоб loadRates не перестворювався й не перезапускав polling.
+  const shiftOpenRef = useRef(false);
+  const [rateAlert, setRateAlert] = useState<
+    { currency: string; fromBuy: number; fromSell: number; toBuy: number; toSell: number }[] | null
+  >(null);
 
   // ── Завантаження курсів з сортуванням по порядку з бази ──────────────────
   const loadRates = useCallback(async (pointId: number) => {
@@ -96,6 +112,32 @@ export default function CashierPage() {
           return ia - ib;
         })
       : ratesRes.data;
+
+    // Знімок «валюта → купівля/продаж» для порівняння з попереднім опитуванням.
+    // Порівнюємо СИРІ значення, а не відформатовані: правка в четвертому знаку
+    // (курси зберігаються з точністю 4) інакше пройшла б повз сигнал.
+    const snapshot: Record<string, [number, number]> = {};
+    for (const r of sorted) snapshot[r.currency] = [Number(r.buy), Number(r.sell)];
+    const prev = prevRatesRef.current;
+    if (prev && shiftOpenRef.current) {
+      // Нові валюти пропускаємо: поява рядка — не зміна курсу, за яким касир
+      // щойно рахував. Сигналимо лише про реальну правку існуючого курсу.
+      const changed = sorted
+        .filter((r: any) => {
+          const was = prev[r.currency];
+          return was && (was[0] !== snapshot[r.currency][0] || was[1] !== snapshot[r.currency][1]);
+        })
+        .map((r: any) => ({
+          currency: r.currency,
+          fromBuy: prev[r.currency][0], fromSell: prev[r.currency][1],
+          toBuy: snapshot[r.currency][0], toSell: snapshot[r.currency][1],
+        }));
+      if (changed.length) {
+        setRateAlert(changed);
+        playRateChangeBeep();
+      }
+    }
+    prevRatesRef.current = snapshot;
     setRates(sorted);
   }, []);
 
@@ -255,6 +297,33 @@ export default function CashierPage() {
     return () => clearInterval(interval);
   }, [selectedDeskId, loadShift]);
 
+  // Будимо аудіо першою ж дією касира на сторінці (клік/дотик/клавіша) — далі
+  // сигнали звучать без взаємодії, скільки б зміна не стояла відкритою.
+  // Слухачі одноразові: після розблокування контекст лишається живим.
+  useEffect(() => {
+    const unlock = () => {
+      resumeAudio();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Стан зміни — у ref, бо його читає loadRates (див. сигнал про зміну курсу).
+  useEffect(() => { shiftOpenRef.current = !!shift; }, [shift]);
+
+  // Інша точка — інші курси: базу порівняння скидаємо, інакше перший же опит
+  // після перемикання каси дав би сигнал про «зміну» чужих курсів.
+  useEffect(() => {
+    prevRatesRef.current = null;
+    setRateAlert(null);
+  }, [selectedPointId]);
+
   // ── Live-курси: зміна курсу в адмінці підхоплюється без перезавантаження ──
   // Перечитуємо активні курси точки кожні 15 с. Форма операції сама підставить
   // новий ринковий курс, якщо касир не редагував його вручну (rateManual).
@@ -335,9 +404,12 @@ export default function CashierPage() {
     const poll = async () => {
       try {
         const { data } = await api.get('/notifications');
-        if (data.length > 0) setNotifications((prev) => {
+        // Зміну курсу тостом не дублюємо: для неї є окремий банер зі звуком,
+        // а два повідомлення про одну подію — це вже шум. У журналі вона є.
+        const toastable = data.filter((n: any) => n.kind !== 'RATE');
+        if (toastable.length > 0) setNotifications((prev) => {
           const existingIds = new Set(prev.map((n: any) => n.id));
-          const newOnes = data.filter((n: any) => !existingIds.has(n.id));
+          const newOnes = toastable.filter((n: any) => !existingIds.has(n.id));
           return newOnes.length > 0 ? [...prev, ...newOnes] : prev;
         });
       } catch {}
@@ -663,6 +735,42 @@ export default function CashierPage() {
         </div>
       )}
 
+      {/* Плашка «курси змінилися» — не зникає сама: касир має її закрити,
+          інакше сенс сигналу губиться (побачив краєм ока → забув). */}
+      {rateAlert && rateAlert.length > 0 && (
+        // Знизу по центру: зверху по центру плашка накривала саму таблицю
+        // курсів — ховала рівно те, про що попереджає.
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[22rem] max-w-[calc(100vw-2rem)]">
+          <div className="bg-amber-50 border-2 border-amber-400 rounded-xl shadow-lg p-4 flex gap-3 items-start">
+            <span className="text-xl leading-none">📢</span>
+            <div className="flex-1 min-w-0">
+              <div className="font-semibold text-amber-900 text-sm">Адмін змінив курс</div>
+              <div className="mt-1 space-y-0.5">
+                {rateAlert.map((c) => (
+                  <div key={c.currency} className="text-sm text-amber-900 whitespace-nowrap">
+                    <span className="font-semibold">{c.currency}</span>{' '}
+                    <span className="text-amber-700 line-through">
+                      {rateDigits(c.fromBuy)}/{rateDigits(c.fromSell)}
+                    </span>
+                    {' → '}
+                    <span className="font-bold">
+                      {rateDigits(c.toBuy)}/{rateDigits(c.toSell)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <button
+              onClick={() => setRateAlert(null)}
+              className="text-amber-500 hover:text-amber-800 text-lg leading-none"
+              title="Зрозуміло"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Тости сповіщень */}
       {notifications.length > 0 && (
         <div className="fixed top-16 right-4 z-50 space-y-2 w-80">
@@ -956,6 +1064,8 @@ type MovementItem = {
   source?: string | null;
   note?: string | null;
   createdAt: string;
+  cancelled?: boolean;
+  cancelNote?: string | null;
 };
 
 // Джерело/призначення руху готівки:
@@ -970,23 +1080,75 @@ type MovementItem = {
 //    «Редагування залишків каси».
 const EXPENSE_CATEGORIES = ['Оренда', 'Зарплата', 'Комунальні', 'Податки', 'Обладнання', 'Інше'];
 
-// Короткий двотональний сигнал про нову вхідну передачу (WebAudio, без файлів).
-function playTransferBeep() {
+// Формат як у таблиці курсів вище (toFixed(2)) — касир звіряє плашку саме з
+// нею, тож «1.7000» проти «1.70» у сусідньому рядку тільки збивало б.
+// Порівняння на зміну йде по сирих числах, тож правка в дрібніших знаках
+// сигнал усе одно дасть (див. loadRates).
+const rateDigits = (r: number) => r.toFixed(2);
+
+// ── Звукові сигнали каси ────────────────────────────────────────────────────
+// Браузер не дає програти звук, поки на сторінці не було ЖОДНОЇ дії
+// користувача (autoplay policy). Каса ж стоїть відкритою всю зміну і між
+// клієнтами до неї не торкаються — тому створювати AudioContext у момент
+// сигналу пізно: він народжується 'suspended' і сигнал виходить німим.
+// Тримаємо ОДИН контекст на вкладку і будимо його першою ж дією касира
+// (див. useEffect з unlockAudio), а перед кожним сигналом ще й resume().
+let audioCtx: AudioContext | null = null;
+function getAudioCtx(): AudioContext | null {
   try {
-    const ctx = new AudioContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    osc.start();
-    osc.frequency.setValueAtTime(1175, ctx.currentTime + 0.12);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.4);
-    osc.stop(ctx.currentTime + 0.45);
-    osc.onended = () => ctx.close();
-  } catch { /* без звуку — не критично */ }
+    if (!audioCtx) audioCtx = new AudioContext();
+    return audioCtx;
+  } catch {
+    return null; // без звуку — плашка на екрані лишається
+  }
 }
+
+/** Розбудити контекст (безпечно кликати скільки завгодно разів). */
+function resumeAudio() {
+  const ctx = getAudioCtx();
+  if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => {});
+}
+
+/**
+ * Послідовність тонів на спільному контексті. freqs: [Гц, ...], step — крок, с.
+ *
+ * Якщо контекст приспаний, ноти НЕ можна планувати одразу: currentTime у
+ * suspended стані стоїть, і поки браузер прокинеться, весь сигнал уже «в
+ * минулому» — оscillator відпрацює в тишу. Тому спершу resume(), і лише в його
+ * колбеку рахуємо час. Якщо дозволу на звук так і не буде (касир жодного разу
+ * не торкнувся сторінки), promise просто не виконається — лишиться плашка.
+ */
+function playTones(freqs: number[], step: number, tail: number, volume: number) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const emit = () => {
+    try {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      const t = ctx.currentTime;
+      freqs.forEach((f, i) => osc.frequency.setValueAtTime(f, t + i * step));
+      gain.gain.setValueAtTime(volume, t);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + tail);
+      osc.start(t);
+      osc.stop(t + tail + 0.02);
+      // Контекст спільний і переживає сигнал — закривати його не можна,
+      // інакше наступний сигнал знову впреться в autoplay policy.
+      osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+    } catch { /* без звуку — не критично */ }
+  };
+  if (ctx.state === 'suspended') void ctx.resume().then(emit).catch(() => {});
+  else emit();
+}
+
+// Сигнал про зміну курсу — навмисно ІНШИЙ, ніж у передачі (три ноти вгору
+// замість двох): касир має розрізняти на слух «прийшла передача» і «змінився
+// курс», не дивлячись на екран.
+const playRateChangeBeep = () => playTones([660, 880, 1320], 0.11, 0.6, 0.14);
+
+// Короткий двотональний сигнал про нову вхідну передачу.
+const playTransferBeep = () => playTones([880, 1175], 0.12, 0.4, 0.12);
 
 function CashMovementModal({
   shiftId, direction, balance, movements, currencies, onClose, onSaved,
@@ -1015,8 +1177,11 @@ function CashMovementModal({
   const [source, setSource] = useState(SOURCE_CATEGORIES[0]);
   const [note, setNote] = useState('');
   const [expenseCategory, setExpenseCategory] = useState(EXPENSE_CATEGORIES[0]);
+  const [incomeCategory, setIncomeCategory] = useState(INCOME_CATEGORIES[0]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // Сторно помилкового руху (id рядка, який зараз скасовується).
+  const [stornoId, setStornoId] = useState<number | null>(null);
   // Баланс карти — показуємо касиру лише якщо ввімкнено в налаштуваннях і обрано «Карта».
   const [bankBalances, setBankBalances] = useState<Record<string, number> | null>(null);
   // Карта може бути вимкнена адміном — тоді джерела «Карта» узагалі немає.
@@ -1027,17 +1192,22 @@ function CashMovementModal({
   const [customSources, setCustomSources] = useState<string[]>([]);
   const isCashback = source === CASHBACK_SOURCE;
   const isExpense = source === EXPENSE_SOURCE;
-  const isExpenseFlow = isCashback || isExpense;
+  // Дохід за послугу (перевірка валюти) — дзеркало витрати в підкріпленні:
+  // сума заходить у касу І одразу стає прибутком зміни.
+  const isIncome = source === INCOME_SOURCE;
+  const isExpenseFlow = isCashback || isExpense || isIncome;
   const sources = [
     ...(bankEnabled ? SOURCE_CATEGORIES : SOURCE_CATEGORIES.filter((c) => c !== 'Карта')),
     // Кешбек/Витрата з каси — лише для інкасації (OUT); підкріплення ними не буває.
     ...(!isIn ? [CASHBACK_SOURCE, EXPENSE_SOURCE] : []),
+    // Дохід за послугу — лише для підкріплення (IN).
+    ...(isIn ? [INCOME_SOURCE] : []),
     // Кастомні призначення адміна — теж лише для інкасації (OUT).
     ...(!isIn ? customSources : []),
     ...(adjustEnabled ? [ADJUST_SOURCE] : []),
   ];
 
-  // Кешбек і витрата обліковуються лише в гривні — примусово перемикаємо валюту.
+  // Кешбек, витрата й дохід обліковуються лише в гривні — примусово перемикаємо валюту.
   useEffect(() => {
     if (isExpenseFlow && currency !== 'UAH' && currencies.includes('UAH')) setCurrency('UAH');
   }, [isExpenseFlow, currency, currencies]);
@@ -1074,10 +1244,31 @@ function CashMovementModal({
     ? `Недостатньо ${currency}: в касі ${fmtMoney(have)}, інкасуєте ${fmtMoney(parsed)}`
     : '';
 
+  // Сторно помилкового документа: каса, прибуток і карта відкочуються самі,
+  // запис лишається в журналі як скасований.
+  const handleStorno = async (m: MovementItem) => {
+    const label = `${m.direction === 'IN' ? 'підкріплення' : 'інкасацію'} ${fmtMoney(m.amount)} ${m.currency}`;
+    if (!window.confirm(`Скасувати ${label}? Готівка й прибуток повернуться як були.`)) return;
+    setStornoId(m.id);
+    setError('');
+    try {
+      await api.post(`/cash-movements/${m.id}/storno`, { note: 'помилковий запис' });
+      onSaved();
+    } catch (e: any) {
+      setError(e.response?.data?.message ?? 'Не вдалося скасувати');
+    } finally {
+      setStornoId(null);
+    }
+  };
+
   const handleSave = async () => {
     if (!parsed || warning) return;
     if (isExpense && !expenseCategory.trim()) {
       setError('Вкажіть категорію витрати');
+      return;
+    }
+    if (isIncome && !incomeCategory.trim()) {
+      setError('Вкажіть категорію доходу');
       return;
     }
     setSaving(true);
@@ -1090,6 +1281,7 @@ function CashMovementModal({
         counterparty: source === 'Карта' ? 'BANK' : 'EXTERNAL',
         note: note || undefined,
         expenseCategory: isCashback ? CASHBACK_SOURCE : isExpense ? expenseCategory.trim() : undefined,
+        incomeCategory: isIncome ? incomeCategory.trim() : undefined,
       });
       onSaved();
       onClose();
@@ -1156,10 +1348,16 @@ function CashMovementModal({
                 На карті: <span className="font-semibold">{fmtMoney(bankBalances[currency] ?? 0)} {currency}</span>
               </p>
             )}
-            {isExpenseFlow && (
+            {(isCashback || isExpense) && (
               <p className="text-xs text-amber-600 mt-1">
                 Готівка списується з каси І одразу створюється витрата (Фінанси) — окремо
                 документ витрати ставити не треба.
+              </p>
+            )}
+            {isIncome && (
+              <p className="text-xs text-green-700 mt-1">
+                Плата за послугу (напр. перевірка валюти): гроші заходять у касу І вся сума
+                одразу йде в прибуток зміни — це не звичайне підкріплення.
               </p>
             )}
             {source === ADJUST_SOURCE && (
@@ -1168,6 +1366,18 @@ function CashMovementModal({
               </p>
             )}
           </div>
+          {isIncome && (
+            <div>
+              <label className="block text-sm text-gray-600 mb-1">Категорія доходу</label>
+              <select
+                value={incomeCategory}
+                onChange={(e) => setIncomeCategory(e.target.value)}
+                className={`w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 ${ui.ring}`}
+              >
+                {INCOME_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </div>
+          )}
           {isExpense && (
             <div>
               <label className="block text-sm text-gray-600 mb-1">Категорія витрати</label>
@@ -1203,7 +1413,7 @@ function CashMovementModal({
               <div className="divide-y divide-gray-100 max-h-40 overflow-y-auto">
                 {movements.map((m) => (
                   <div key={m.id} className="flex items-center justify-between py-1.5 text-sm">
-                    <div className="flex items-center gap-2">
+                    <div className={`flex items-center gap-2 ${m.cancelled ? 'opacity-40 line-through' : ''}`}>
                       <span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${
                         m.direction === 'IN' ? 'bg-green-100 text-green-700' : 'bg-purple-100 text-purple-700'
                       }`}>
@@ -1214,7 +1424,21 @@ function CashMovementModal({
                         <span className="text-gray-400 italic">{[m.source, m.note].filter(Boolean).join(' · ')}</span>
                       )}
                     </div>
-                    <span className="text-xs text-gray-400">{format(new Date(m.createdAt), 'HH:mm')}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-xs text-gray-400">{format(new Date(m.createdAt), 'HH:mm')}</span>
+                      {m.cancelled ? (
+                        <span className="text-xs text-gray-400">скасовано</span>
+                      ) : (
+                        <button
+                          onClick={() => handleStorno(m)}
+                          disabled={stornoId === m.id}
+                          title="Сторно — скасувати помилковий запис"
+                          className="text-xs text-gray-400 hover:text-red-600 disabled:opacity-40"
+                        >
+                          {stornoId === m.id ? '…' : '✕'}
+                        </button>
+                      )}
+                    </span>
                   </div>
                 ))}
               </div>

@@ -92,7 +92,9 @@ export default function Layout() {
         <div className="flex items-center gap-3 text-sm">
           {actions && <div className="flex items-center gap-2">{actions}</div>}
           <span className="hidden md:inline"><InstallPWA variant="link" /></span>
-          {user?.role === 'ADMIN' && <NotificationBell />}
+          {/* Дзвіночок для ВСІХ ролей: касири теж отримують сповіщення
+              (передачі, зміна курсу), і раніше їм не було де їх подивитись. */}
+          {user && <NotificationBell />}
           <NavLink
             to="/profile"
             title={user?.name}

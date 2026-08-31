@@ -8,6 +8,7 @@ export interface CashMovementRow {
   direction: CashDirection;
   currency: string;
   amount: number | string;
+  cancelled?: boolean; // сторно — документ лишається в журналі, але не рахується
 }
 
 /** Вплив руху готівки на залишок по кожній валюті: IN → +amount, OUT → −amount. */
@@ -16,6 +17,8 @@ export function cashMovementsDelta(
 ): Record<string, number> {
   const delta: Record<string, number> = {};
   for (const m of movements) {
+    // Сторнований рух не існує для каси (дзеркало backend-утиліти).
+    if (m.cancelled) continue;
     const sign = m.direction === 'IN' ? 1 : -1;
     delta[m.currency] = (delta[m.currency] ?? 0) + sign * Number(m.amount);
   }

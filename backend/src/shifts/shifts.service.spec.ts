@@ -300,12 +300,67 @@ describe('ShiftsService — закриття та коригування', () =>
       expect(res.costBasis).toEqual({ UAH: 41.5 });
     });
 
-    it('не дає редагувати закриту зміну (собівартість уже перенесена далі)', async () => {
+    it('касир не може правити сер. курс закритої зміни — це переписує збережений звіт', async () => {
       const prisma: any = {
-        shift: { findUnique: jest.fn().mockResolvedValue({ id: 1, status: 'CLOSED', cashDeskId: 7, openedById: 5 }) },
+        shift: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 1, status: 'CLOSED', cashDeskId: 7, openedById: 5,
+            cashDesk: { exchangePointId: 1 }, operations: [], cashMovements: [], usdtOperations: [],
+          }),
+        },
       };
       const service = build(prisma);
-      await expect(service.updateCostBasis(1, { UAH: 41 })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.updateCostBasis(1, { UAH: 41 }, { sub: 5, role: 'CASHIER' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('адмін перераховує ЗАКРИТУ зміну під новий сер. курс, не чіпаючи собівартість каси', async () => {
+      // Зміна закрилась із базою 42 (прибуток відкупу 100 ₴). Виявилось, що
+      // реальний сер. курс був 41.5 — прибуток мав бути іншим. Перерахунок має
+      // переписати ПІДСУМКИ ЦІЄЇ зміни, але не базу каси: вона задана власником
+      // і є базою сьогоднішньої роботи, а не вчорашньої.
+      const shift = {
+        id: 1, status: 'CLOSED', cashDeskId: 7, openedById: 5,
+        cashDesk: { exchangePointId: 1 },
+        openedAt: new Date(0), closedAt: new Date(1),
+        startBalance: { UAH: 4200 },
+        endBalance: { USD: 100 },
+        costBasis: { UAH: 42 },
+        usdSellAtClose: 42,
+        profit: 100, profitUsd: 100 / 42, factualProfit: 100,
+        operations: [{ id: 10, type: 'BUY', currency: 'USD', amount: 100, totalUah: 4100, cancelled: false }],
+        cashMovements: [], usdtOperations: [],
+      };
+      const basis = statefulBasis({ UAH: 42 });
+      const shiftUpdate = jest.fn(({ data }: any) => Promise.resolve({ id: 1, ...data }));
+      const opUpdate = jest.fn().mockResolvedValue({});
+      const prisma: any = {
+        shift: { findUnique: jest.fn().mockResolvedValue(shift), update: shiftUpdate },
+        deskCostBasis: basis,
+        rate: rateMock([{ currency: 'USD', buy: 41, sell: 42 }]),
+        operation: { update: opUpdate },
+        transfer: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+      prisma.$transaction = (arg: any) =>
+        typeof arg === 'function' ? arg(prisma) : Promise.all(arg);
+      const service = build(prisma);
+
+      const res: any = await service.updateCostBasis(1, { UAH: 41.5 }, { sub: 1, role: 'ADMIN' });
+
+      // Відкуп 100 USD за 4100 ₴ проти бази 41.5 → 100 − 4100/41.5 ≈ 1.2048 $;
+      // ₴-знімок за курсом моменту операції (S=42) ≈ 50.60 ₴.
+      expect(res.after.profitUsd).toBeCloseTo(100 - 4100 / 41.5, 4);
+      expect(res.after.profit).toBeCloseTo((100 - 4100 / 41.5) * 42, 2);
+      expect(res.before).toEqual({ profit: 100, profitUsd: 100 / 42 });
+      // Собівартість КАСИ лишилась недоторканою — правка стосується лише зміни.
+      expect(basis._map.get('UAH')).toBe(42);
+      expect(shiftUpdate).toHaveBeenCalled();
+      expect(shiftUpdate.mock.calls[0][0].data.costBasis).toEqual({ UAH: 41.5 });
+      // Прибуток самої операції теж переписано — фінанси рахують по операціях.
+      expect(opUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 10 } }),
+      );
     });
 
     it('касир не може редагувати чужу зміну', async () => {

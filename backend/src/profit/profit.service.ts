@@ -312,6 +312,8 @@ export class ProfitService {
     };
 
     for (const m of params.cashMovements ?? []) {
+      // Сторнований рух не рухав касу — не рухає й позицію.
+      if ((m as any).cancelled) continue;
       const amt = Number((m as any).amount);
       push((m as any).createdAt, m.currency, m.direction === 'IN' ? amt : -amt);
     }

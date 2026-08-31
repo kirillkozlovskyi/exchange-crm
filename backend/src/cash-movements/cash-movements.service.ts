@@ -5,6 +5,7 @@ import { shiftCashBalance, confirmedTransfersNetForDesk } from '../common/shift-
 import { nextDocNumber } from '../common/number-seq.util';
 import { CashBankService } from '../cash-bank/cash-bank.service';
 import { SettingsService } from '../settings/settings.service';
+import { ProfitService } from '../profit/profit.service';
 
 type Direction = 'IN' | 'OUT';
 
@@ -14,6 +15,7 @@ export class CashMovementsService {
     private prisma: PrismaService,
     private cashBank: CashBankService,
     private settings: SettingsService,
+    private profit: ProfitService,
   ) {}
 
   // Окрема нумерація для підкріплень (REP-) та інкасацій (INC-).
@@ -43,6 +45,9 @@ export class CashMovementsService {
       // Expense (щоб не забувати другий документ — інкасація+витрата окремо
       // ламали касу, коли хтось ставив лише витрату без інкасації).
       expenseCategory?: string;
+      // Джерело «Дохід» у підкріпленні: плата за послугу (перевірка валюти) —
+      // готівка приходить без зустрічної видачі, тож уся сума йде в прибуток.
+      incomeCategory?: string;
     },
     userId: number,
   ) {
@@ -61,6 +66,16 @@ export class CashMovementsService {
         throw new BadRequestException('Витрата з каси можлива лише разом з інкасацією (OUT)');
       if (dto.currency !== 'UAH')
         throw new BadRequestException('Витрата обліковується лише в гривні');
+    }
+
+    // Дохід — дзеркало витрати: лише підкріплення (IN) і лише гривня (як і
+    // витрата, щоб знімок прибутку не залежав від курсу чужої валюти).
+    const incomeCategory = dto.incomeCategory?.trim();
+    if (incomeCategory) {
+      if (direction !== 'IN')
+        throw new BadRequestException('Дохід можливий лише разом з підкріпленням (IN)');
+      if (dto.currency !== 'UAH')
+        throw new BadRequestException('Дохід обліковується лише в гривні');
     }
 
     const shift = await this.prisma.shift.findUnique({
@@ -112,19 +127,35 @@ export class CashMovementsService {
       }
 
       // Кешбек/Витрата: готівка йде БЕЗ зустрічного надходження — реальний
-      // збиток зміни (₴ = -amount; $ — за поточним курсом продажу USD точки).
+      // збиток зміни. Дохід (перевірка валюти) — те саме дзеркально: готівка
+      // приходить без зустрічної видачі, тож уся сума є прибутком.
+      // ₴ = ±amount; $ — за поточним курсом продажу USD точки.
       let profit: number | null = null;
       let profitUsd: number | null = null;
-      if (expenseCategory) {
+      if (expenseCategory || incomeCategory) {
         const usdRate = await tx.rate.findFirst({
           where: { exchangePointId: shift.cashDesk.exchangePointId, currency: 'USD', status: 'ACTIVE' },
         });
         const sell = usdRate ? Number(usdRate.sell) : 0;
-        profit = -amount;
-        profitUsd = sell > 0 ? -amount / sell : 0;
+        const signed = incomeCategory ? amount : -amount;
+        profit = signed;
+        profitUsd = sell > 0 ? signed / sell : 0;
       }
 
-      const movement = await tx.cashMovement.create({
+      // Витрату створюємо ПЕРЕД рухом, щоб зберегти її id у русі: сторно має
+      // знати, який саме документ витрати прибрати разом із рухом.
+      const expense = expenseCategory
+        ? await tx.expense.create({
+            data: {
+              amount,
+              category: expenseCategory,
+              note: dto.note?.trim() || null,
+              exchangePointId: shift.cashDesk.exchangePointId,
+            },
+          })
+        : null;
+
+      return tx.cashMovement.create({
         data: {
           number,
           direction,
@@ -134,6 +165,8 @@ export class CashMovementsService {
           counterparty,
           note: dto.note,
           expenseCategory: expenseCategory || null,
+          incomeCategory: incomeCategory || null,
+          expenseId: expense?.id ?? null,
           profit,
           profitUsd,
           shiftId: shift.id,
@@ -142,20 +175,120 @@ export class CashMovementsService {
         },
         include: { createdBy: { select: { name: true } } },
       });
+    });
+  }
 
-      if (expenseCategory) {
-        await tx.expense.create({
-          data: {
+  /**
+   * Сторно помилкового руху готівки (класика: касир увів витрату 100 000 ₴
+   * замість 1 000 — каса й прибуток зміни розʼїжджаються з реальністю).
+   * Документ лишається в журналі як скасований, але ніде не рахується: каса,
+   * прибуток зміни й позиція WAC пропускають cancelled. Те, що не відкотиться
+   * саме, відкочуємо тут і в одній транзакції:
+   *   • контрагент «Карта» — зворотний рух банку (гроші повертаються на карту);
+   *   • кешбек/витрата — прибираємо створений разом документ Expense, інакше
+   *     він лишився б у витратах точки й далі псував фінанси.
+   * Лише при ВІДКРИТІЙ зміні: у закритої підсумки (прибуток, кінцевий залишок,
+   * перенесена собівартість) уже збережені, і сторно їх не перерахує.
+   */
+  async storno(id: number, userId: number, note?: string) {
+    const m = await this.prisma.cashMovement.findUnique({
+      where: { id },
+      include: {
+        shift: { include: { operations: true, cashMovements: true, usdtOperations: true } },
+        cashDesk: true,
+      },
+    });
+    if (!m) throw new NotFoundException('Рух готівки не знайдено');
+    if (m.cancelled) throw new BadRequestException('Цей рух готівки вже скасовано');
+    if (m.shift.status !== 'OPEN')
+      throw new BadRequestException(
+        'Зміна закрита — сторно неможливе. Виправляйте до закриття зміни.',
+      );
+
+    const amount = Number(m.amount);
+    // Сторно підкріплення забирає готівку назад — її вже могли продати клієнту,
+    // тож перевіряємо залишок (дзеркало перевірки при інкасації).
+    if (m.direction === 'IN') {
+      const available = shiftCashBalance(
+        {
+          startBalance: m.shift.startBalance as Record<string, number>,
+          operations: m.shift.operations,
+          cashMovements: m.shift.cashMovements,
+          usdtOperations: m.shift.usdtOperations as any,
+        },
+        await confirmedTransfersNetForDesk(this.prisma, m.cashDeskId, m.shift.openedAt),
+      );
+      const have = available[m.currency] ?? 0;
+      if (have < amount)
+        throw new BadRequestException(
+          `Недостатньо ${m.currency} для сторно: в касі ${have.toFixed(2)}, потрібно ${amount.toFixed(2)}`,
+        );
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (m.counterparty === 'BANK') {
+        await this.cashBank.applyForCashMovement(
+          {
+            direction: m.direction === 'IN' ? 'OUT' : 'IN',
+            currency: m.currency,
             amount,
-            category: expenseCategory,
-            note: dto.note?.trim() || null,
-            exchangePointId: shift.cashDesk.exchangePointId,
+            cashDeskId: m.cashDeskId,
+            userId,
+            note: `Сторно ${m.number}${note ? ' · ' + note : ''}`,
           },
-        });
+          tx,
+        );
       }
 
-      return movement;
+      // Парний документ витрати — теж СТОРНО, не видалення: інакше рух готівки
+      // лишався б у журналі скасованим, а витрата зникала б без сліду, і
+      // «оренду прибрали» неможливо було б ні побачити, ні відкотити.
+      // У нових записів звʼязок по expenseId; у старих (до міграції) шукаємо за
+      // збігом сума+категорія+точка ±5 хв від руху — з ризиком зачепити
+      // вручну заведену витрату-двійника, тому спершу пробуємо звʼязок.
+      if (m.expenseCategory) {
+        const expense = m.expenseId
+          ? await tx.expense.findUnique({ where: { id: m.expenseId } })
+          : await tx.expense.findFirst({
+              where: {
+                amount,
+                category: m.expenseCategory,
+                exchangePointId: m.cashDesk.exchangePointId,
+                cancelled: false,
+                date: {
+                  gte: new Date(m.createdAt.getTime() - 5 * 60 * 1000),
+                  lte: new Date(m.createdAt.getTime() + 5 * 60 * 1000),
+                },
+              },
+            });
+        if (expense && !expense.cancelled)
+          await tx.expense.update({
+            where: { id: expense.id },
+            data: {
+              cancelled: true,
+              cancelledAt: new Date(),
+              cancelNote: `Сторно ${m.number}${note ? ' · ' + note : ''}`,
+            },
+          });
+      }
+
+      return tx.cashMovement.update({
+        where: { id },
+        data: {
+          cancelled: true,
+          cancelNote: note?.trim() || null,
+          cancelledAt: new Date(),
+          cancelledById: userId,
+        },
+        include: { createdBy: { select: { name: true } }, cancelledBy: { select: { name: true } } },
+      });
     });
+
+    // Рух готівки рухає позицію каси (WAC), тож прибуток операцій зміни треба
+    // перерахувати — інакше до закриття зміни він лишиться порахованим
+    // проти позиції, якої більше немає.
+    await this.profit.recomputeShiftOps(m.shiftId);
+    return result;
   }
 
   // Рух готівки конкретної зміни (для історії в касі та закриття зміни).

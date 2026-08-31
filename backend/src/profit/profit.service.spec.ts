@@ -130,6 +130,26 @@ describe('ProfitService — неторгові рухи валюти в пози
     expect(res.ending.EUR.avgCost).toBeCloseTo(51.0 / 45, 6); // собівартість не підмінилась
   });
 
+  it('СТОРНОВАНЕ підкріплення не входить у позицію — помилкового документа не було', async () => {
+    // Касир помилково провів підкріплення, адмін зробив сторно. Якщо позиція
+    // все одно врахує ці 5000 EUR, продаж рахуватиметься проти запасу, якого в
+    // касі немає, — прибуток зміни поїде так само, як від самої помилки.
+    const { service } = build({
+      basisRows: [{ currency: 'EUR', avgCost: 51.0 / 45 }],
+      rates: [USD_RATE, { currency: 'EUR', buy: 51.0 }],
+    });
+    const res = await service.computeShift({
+      cashDeskId: 1, exchangePointId: 1,
+      startBalance: { EUR: 0 },
+      cashMovements: [
+        { direction: 'IN', currency: 'EUR', amount: 5000, createdAt: t(0), cancelled: true } as any,
+      ],
+      operations: [],
+      openedAt: t(-1),
+    });
+    expect(res.ending.EUR.qty).toBeCloseTo(0, 6); // 5000 EUR сторно — у позицію не зайшли
+  });
+
   it('продаж валюти з ОТРИМАНОЇ ПЕРЕДАЧІ так само входить у позицію', async () => {
     const { service } = build({
       basisRows: [{ currency: 'EUR', avgCost: 51.0 / 45 }],

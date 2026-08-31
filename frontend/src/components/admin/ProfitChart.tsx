@@ -3,9 +3,16 @@ import api from '../../api/axios';
 import { format } from 'date-fns';
 import { fmtMoney, fmtNum } from '../../lib/format';
 
-type Point = { date: string; profit: number; profitUsd: number; operations: number };
+type Point = {
+  date: string; profit: number; profitUsd: number; income: number; incomeUsd: number;
+  expenses: number; netProfit: number; operations: number;
+};
 
-// Прибуток по днях у $ (полярні бари навколо нульової лінії); ₴ — у тултіпі.
+// ЧИСТИЙ прибуток по днях у ₴ (полярні бари навколо нульової лінії); склад дня
+// — у тултіпі. Бар саме гривневий і саме чистий, бо це те єдине число, яке
+// власниця звіряє зі сторінкою «Фінанси»: витрати ведуться лише в ₴, тож
+// чистого $ не існує (див. netProfit у FinanceService.summary). Валовий $
+// лишається в тултіпі як контекст.
 // Кольори пари #16a34a/#dc2626 провалідовані dataviz-валідатором (усі перевірки PASS);
 // полярність додатково кодується напрямком бару, тож не «колір-соло».
 const POS = '#16a34a'; // green-600
@@ -22,9 +29,9 @@ export default function ProfitChart({ days = 14 }: { days?: number }) {
   const W = 420, H = 132, PAD_T = 16, PAD_B = 18;
   const plotH = H - PAD_T - PAD_B;
 
-  // Значення бару — прибуток у $ (нативний для $-числовника). Старі дні до
-  // беквілу могли б мати 0 — тоді падаємо на ₴ (не має траплятись, лише захист).
-  const val = (p: Point) => (p.profitUsd != null ? Number(p.profitUsd) : Number(p.profit));
+  // Значення бару — чистий ₴. Старі відповіді бекенда без netProfit (кеш
+  // браузера під час деплою) падають на валовий ₴, а не на нуль.
+  const val = (p: Point) => Number(p.netProfit ?? p.profit);
 
   const { bars, zeroY, maxIdx } = useMemo(() => {
     const maxAbs = Math.max(1, ...series.map((p) => Math.abs(val(p))));
@@ -54,21 +61,29 @@ export default function ProfitChart({ days = 14 }: { days?: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series]);
 
-  const totalUsd = series.reduce((s, p) => s + val(p), 0);
-  const totalUah = series.reduce((s, p) => s + Number(p.profit), 0);
+  const totalNet = series.reduce((s, p) => s + val(p), 0);
+  const totalGrossUsd = series.reduce((s, p) => s + Number(p.profitUsd ?? 0), 0);
+  const totalExpenses = series.reduce((s, p) => s + Number(p.expenses ?? 0), 0);
   const hovered = hover != null ? bars[hover] : null;
 
   return (
     <div className="bg-white rounded-xl shadow p-5">
       <div className="flex items-baseline justify-between mb-2">
-        <h3 className="font-semibold text-lg">📈 Прибуток по днях</h3>
+        <h3 className="font-semibold text-lg" title="Чистий прибуток: торгівля + послуги − витрати. Те саме число, що на сторінці «Фінанси».">
+          📈 Чистий прибуток по днях
+        </h3>
         <div className="text-right">
           <div className="text-xs text-gray-400">за {days} дн.</div>
-          <div className={`font-bold ${totalUsd >= 0 ? 'text-green-700' : 'text-red-600'}`}>
-            {totalUsd >= 0 ? '+' : '−'}{fmtNum(Math.abs(totalUsd), 0)} $
-            <span className="text-xs font-medium text-gray-400 ml-1.5">
-              {totalUah >= 0 ? '+' : '−'}{fmtNum(Math.abs(totalUah), 0)} ₴
-            </span>
+          <div className={`font-bold ${totalNet >= 0 ? 'text-green-700' : 'text-red-600'}`}>
+            {totalNet >= 0 ? '+' : '−'}{fmtNum(Math.abs(totalNet), 0)} ₴
+            {totalExpenses > 0 && (
+              <span className="text-xs font-medium text-gray-400 ml-1.5">
+                після витрат {fmtNum(totalExpenses, 0)} ₴
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-gray-400">
+            валовий {totalGrossUsd >= 0 ? '+' : '−'}{fmtNum(Math.abs(totalGrossUsd), 0)} $
           </div>
         </div>
       </div>
@@ -121,11 +136,20 @@ export default function ProfitChart({ days = 14 }: { days?: number }) {
             >
               <div className="text-gray-300">{format(new Date(hovered.date), 'dd.MM.yyyy')}</div>
               <div className="font-semibold">
-                {hovered.v >= 0 ? '+' : '−'}{fmtMoney(Math.abs(hovered.v))} $
+                {hovered.v >= 0 ? '+' : '−'}{fmtMoney(Math.abs(hovered.v))} ₴
               </div>
+              {/* Склад дня — щоб було видно ЧОМУ день просів, а не лише що просів. */}
               <div className="text-gray-400">
-                {hovered.profit >= 0 ? '+' : '−'}{fmtMoney(Math.abs(hovered.profit))} ₴ · {hovered.operations} опер.
+                торгівля {hovered.profit >= 0 ? '+' : '−'}{fmtMoney(Math.abs(hovered.profit))} ₴
+                <span className="text-gray-500"> ({fmtMoney(hovered.profitUsd ?? 0)} $)</span>
               </div>
+              {Number(hovered.income ?? 0) !== 0 && (
+                <div className="text-gray-400">послуги +{fmtMoney(hovered.income)} ₴</div>
+              )}
+              {Number(hovered.expenses ?? 0) > 0 && (
+                <div className="text-gray-400">витрати −{fmtMoney(hovered.expenses)} ₴</div>
+              )}
+              <div className="text-gray-500">{hovered.operations} опер.</div>
             </div>
           )}
         </div>

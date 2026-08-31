@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, Param, UseGuards, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Patch, Param, Query, UseGuards, ParseIntPipe } from '@nestjs/common';
 import { NotificationsService } from './notifications.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/user.decorator';
@@ -11,6 +11,12 @@ export class NotificationsController {
   @Get()
   getUnread(@CurrentUser() user: any) {
     return this.service.getUnread(user.sub);
+  }
+
+  // Повний журнал (прочитані теж) — «Сповіщення» в касі та адмінці.
+  @Get('all')
+  getAll(@CurrentUser() user: any, @Query('limit') limit?: string) {
+    return this.service.getAll(user.sub, limit ? Number(limit) : undefined);
   }
 
   @Patch(':id/read')

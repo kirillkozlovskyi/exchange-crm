@@ -50,19 +50,24 @@ export default function ExpensesAdmin() {
     }
   };
 
+  // Сторно, не видалення: запис лишається в журналі, але випадає з підсумків.
   const remove = async (id: number) => {
     await api.delete(`/expenses/${id}`).catch(() => {});
     load();
   };
 
-  const total = items.reduce((s, e) => s + Number(e.amount), 0);
+  const total = items.reduce((s, e) => s + (e.cancelled ? 0 : Number(e.amount)), 0);
   const inputCls = 'border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400';
 
   const exportCsv = () => {
-    const head = ['Дата', 'Категорія', 'Точка', 'Примітка', 'Сума ₴'];
+    // Сторновані вивантажуємо теж, але з поміткою й без суми — інакше файл і
+    // журнал розходяться, а «куди дівся рядок» починається спочатку.
+    const head = ['Дата', 'Категорія', 'Точка', 'Примітка', 'Сума ₴', 'Статус'];
     const rows = items.map((e) => [
       format(new Date(e.date), 'dd.MM.yyyy'), e.category,
-      e.exchangePoint?.name ?? '', e.note ?? '', Number(e.amount).toFixed(2),
+      e.exchangePoint?.name ?? '', e.note ?? '',
+      e.cancelled ? '0.00' : Number(e.amount).toFixed(2),
+      e.cancelled ? `сторно${e.cancelNote ? ' · ' + e.cancelNote : ''}` : '',
     ]);
     const csv = '﻿' + [head, ...rows]
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';'))
@@ -132,15 +137,30 @@ export default function ExpensesAdmin() {
                 </tr>
               </thead>
               <tbody>
+                {/* Сторновані лишаються в журналі закресленими: витрата впливає
+                    на прибуток точки, тож її зникнення без сліду не пояснити. */}
                 {items.map((e) => (
-                  <tr key={e.id} className="border-b last:border-0 hover:bg-gray-50">
+                  <tr key={e.id} className={`border-b last:border-0 hover:bg-gray-50 ${e.cancelled ? 'opacity-50' : ''}`}>
                     <td className="py-2 pr-4 text-gray-500 whitespace-nowrap">{format(new Date(e.date), 'dd.MM.yyyy')}</td>
                     <td className="py-2 pr-4"><span className="bg-gray-100 px-2 py-0.5 rounded text-xs">{e.category}</span></td>
                     <td className="py-2 pr-4">{e.exchangePoint?.name ?? '—'}</td>
-                    <td className="py-2 pr-4 text-gray-500">{e.note ?? ''}</td>
-                    <td className="py-2 pr-4 text-right font-medium text-red-600">−{fmt(e.amount)} ₴</td>
+                    <td className="py-2 pr-4 text-gray-500">
+                      {e.note ?? ''}
+                      {e.cancelled && (
+                        <span className="ml-1.5 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-gray-200 text-gray-600"
+                              title={e.cancelNote || 'Витрату скасовано — у підсумки не входить'}>
+                          сторно
+                        </span>
+                      )}
+                    </td>
+                    <td className={`py-2 pr-4 text-right font-medium ${e.cancelled ? 'text-gray-400 line-through' : 'text-red-600'}`}>
+                      −{fmt(e.amount)} ₴
+                    </td>
                     <td className="py-2 text-right">
-                      <button onClick={() => remove(e.id)} className="text-gray-400 hover:text-red-600 text-xs" title="Видалити">✕</button>
+                      {!e.cancelled && (
+                        <button onClick={() => remove(e.id)} className="text-gray-400 hover:text-red-600 text-xs"
+                                title="Сторно — запис лишиться в журналі, але не буде в підсумках">✕</button>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -5,8 +5,10 @@ import { applyOperationsToBalance, operationsDelta } from '../common/balance.uti
 import { sellRates, valueOf } from '../common/profit.util';
 import { cashMovementsDelta } from '../common/cash-movements.util';
 import { usdtCashDelta, usdtProfit, usdtProfitUsd } from '../common/usdt.util';
-import { tillUsdValue, NUMERAIRE } from '../common/wac-profit.util';
+import { tillUsdValue, NUMERAIRE, isNumeraire } from '../common/wac-profit.util';
 import { shiftCashBalance, confirmedTransfersNetForDesk } from '../common/shift-ledger.util';
+import { buildRateTimeline } from '../common/rate-timeline.util';
+import { spreadCheck } from '../common/spread-check.util';
 import { nextDocNumber } from '../common/number-seq.util';
 
 import { TelegramService } from '../telegram/telegram.service';
@@ -104,6 +106,78 @@ export class ShiftsService {
     }
   }
 
+  /**
+   * Підсумки прибутку зміни за $-числовником: реалізований WAC + маржа USDT +
+   * доходи/витрати руху готівки, у $ і ₴-знімках, з розбивкою по валютах.
+   *
+   * Спільний для закриття зміни й для перерахунку вже закритої з виправленою
+   * собівартістю (`basisOverride`) — обидва місця мають рахувати ОДНАКОВО,
+   * інакше перерахунок давав би інше число, ніж дало б закриття.
+   *
+   * `closedAt`: null для зміни, що ще закривається (беремо всі підтверджені
+   * передачі); дата закриття — для вже закритої, щоб передачі наступних змін
+   * не протікали в її звіт.
+   */
+  private async computeShiftProfit(
+    shift: {
+      cashDeskId: number;
+      cashDesk: { exchangePointId: number };
+      startBalance: unknown;
+      operations: unknown[];
+      cashMovements?: unknown[];
+      usdtOperations?: unknown;
+      openedAt: Date;
+    },
+    opts: { closedAt: Date | null; basisOverride?: Record<string, number> },
+  ) {
+    const wac = await this.profit.computeShift({
+      cashDeskId: shift.cashDeskId,
+      exchangePointId: shift.cashDesk.exchangePointId,
+      startBalance: (shift.startBalance as Record<string, number>) ?? {},
+      operations: shift.operations as any,
+      // Підкріплення/інкасації та передачі теж рухають позицію (без прибутку) —
+      // інакше продаж підкріпленої валюти давав би 0 і псував собівартість.
+      cashMovements: (shift.cashMovements ?? []) as any,
+      // Готівкові розрахунки USDT-вікна рухають гривню/валюту каси (флоу).
+      usdtOperations: (shift.usdtOperations as any) ?? [],
+      openedAt: shift.openedAt,
+      closedAt: opts.closedAt,
+      basisOverride: opts.basisOverride,
+    });
+    // Прибуток USDT — чиста маржа (%) з факту проти 1:1, окремим рядком «USDT».
+    const usdtUah = usdtProfit((shift.usdtOperations as any) ?? []);
+    const usdtUsd = usdtProfitUsd((shift.usdtOperations as any) ?? []);
+    // Кешбек/Витрата (−) і Дохід за послугу, напр. перевірку валюти (+) —
+    // готівка йде/приходить без зустрічного плеча, тож це прямий збиток/прибуток
+    // зміни (знімок збережено на CashMovement при створенні). Сторновані —
+    // повз. Групуємо по категорії.
+    const flowMovements = ((shift.cashMovements ?? []) as any[]).filter(
+      (m: any) => !m.cancelled && (m.expenseCategory || m.incomeCategory),
+    );
+    const expenseUah = flowMovements.reduce((s: number, m: any) => s + Number(m.profit ?? 0), 0);
+    const expenseUsd = flowMovements.reduce((s: number, m: any) => s + Number(m.profitUsd ?? 0), 0);
+    // $-нативні підсумки + гривневі знімки (за курсом моменту кожної операції).
+    const profitUsd = wac.totalRealized + usdtUsd + expenseUsd;
+    const perOpUah = wac.perOp.map((p: number, i: number) => p * wac.sUsdPerOp[i]);
+    const profit = perOpUah.reduce((s: number, v: number) => s + v, 0) + usdtUah + expenseUah;
+    const profitByCurrencyUsd: Record<string, number> = { ...wac.byCurrency };
+    if (Math.abs(usdtUsd) >= 0.005) profitByCurrencyUsd.USDT = usdtUsd;
+    const profitByCurrency: Record<string, number> = {};
+    wac.ops.forEach((o: any, i: number) => {
+      if (Math.abs(perOpUah[i]) < 0.005) return;
+      profitByCurrency[o.currency] = (profitByCurrency[o.currency] ?? 0) + perOpUah[i];
+    });
+    if (Math.abs(usdtUah) >= 0.005) profitByCurrency.USDT = usdtUah;
+    for (const m of flowMovements) {
+      const cat = (m.expenseCategory ?? m.incomeCategory) as string;
+      const v = Number(m.profit ?? 0);
+      if (Math.abs(v) < 0.005) continue;
+      profitByCurrency[cat] = (profitByCurrency[cat] ?? 0) + v;
+      profitByCurrencyUsd[cat] = (profitByCurrencyUsd[cat] ?? 0) + Number(m.profitUsd ?? 0);
+    }
+    return { wac, perOpUah, profit, profitUsd, profitByCurrency, profitByCurrencyUsd, usdtUah, usdtUsd };
+  }
+
   async closeShift(
     shiftId: number,
     endBalance?: object,
@@ -167,46 +241,8 @@ export class ShiftsService {
     // Курс продажу USD на закритті — знімок для конвертацій $↔₴ у звіті.
     const usdRow = rates.find((r) => r.currency === NUMERAIRE);
     const sClose = usdRow ? Number(usdRow.sell) : 0;
-    const wac = await this.profit.computeShift({
-      cashDeskId: shift.cashDeskId,
-      exchangePointId: shift.cashDesk.exchangePointId,
-      startBalance: start,
-      operations: shift.operations as any,
-      // Підкріплення/інкасації та передачі теж рухають позицію (без прибутку) —
-      // інакше продаж підкріпленої валюти давав би 0 і псував собівартість.
-      cashMovements: (shift.cashMovements ?? []) as any,
-      // Готівкові розрахунки USDT-вікна рухають гривню/валюту каси (флоу).
-      usdtOperations: (shift.usdtOperations as any) ?? [],
-      openedAt: shift.openedAt,
-      closedAt: null, // зміна ще відкрита — беремо всі підтверджені передачі
-    });
-    // Прибуток USDT — чиста маржа (%) з факту проти 1:1, окремим рядком «USDT».
-    const usdtUah = usdtProfit((shift.usdtOperations as any) ?? []);
-    const usdtUsd = usdtProfitUsd((shift.usdtOperations as any) ?? []);
-    // Кешбек/Витрата — готівка йде без зустрічного надходження, тож це збиток
-    // зміни (знімок збережено на CashMovement при створенні); групуємо по категорії.
-    const expenseMovements = (shift.cashMovements ?? []).filter((m: any) => m.expenseCategory);
-    const expenseUah = expenseMovements.reduce((s: number, m: any) => s + Number(m.profit ?? 0), 0);
-    const expenseUsd = expenseMovements.reduce((s: number, m: any) => s + Number(m.profitUsd ?? 0), 0);
-    // $-нативні підсумки + гривневі знімки (за курсом моменту кожної операції).
-    const profitUsd = wac.totalRealized + usdtUsd + expenseUsd;
-    const perOpUah = wac.perOp.map((p, i) => p * wac.sUsdPerOp[i]);
-    const profit = perOpUah.reduce((s, v) => s + v, 0) + usdtUah + expenseUah;
-    const profitByCurrencyUsd: Record<string, number> = { ...wac.byCurrency };
-    if (Math.abs(usdtUsd) >= 0.005) profitByCurrencyUsd.USDT = usdtUsd;
-    const profitByCurrency: Record<string, number> = {};
-    wac.ops.forEach((o: any, i: number) => {
-      if (Math.abs(perOpUah[i]) < 0.005) return;
-      profitByCurrency[o.currency] = (profitByCurrency[o.currency] ?? 0) + perOpUah[i];
-    });
-    if (Math.abs(usdtUah) >= 0.005) profitByCurrency.USDT = usdtUah;
-    for (const m of expenseMovements) {
-      const cat = m.expenseCategory as string;
-      const v = Number(m.profit ?? 0);
-      if (Math.abs(v) < 0.005) continue;
-      profitByCurrency[cat] = (profitByCurrency[cat] ?? 0) + v;
-      profitByCurrencyUsd[cat] = (profitByCurrencyUsd[cat] ?? 0) + Number(m.profitUsd ?? 0);
-    }
+    const { wac, perOpUah, profit, profitUsd, profitByCurrency, profitByCurrencyUsd, usdtUah, usdtUsd } =
+      await this.computeShiftProfit(shift, { closedAt: null });
 
     // Передачі між касами/точками — це рух готівки, а не торговий прибуток.
     // Вилучаємо їх із фактичного залишку, щоб отримана/відправлена валюта не
@@ -334,10 +370,20 @@ export class ShiftsService {
   }
 
   /**
-   * Оновити середню собівартість (сер. курс) валют ВІДКРИТОЇ зміни й одразу
-   * перерахувати прибуток операцій. Використовується редагованим полем «сер.
-   * курс» у формі закриття. Для закритих змін заборонено (собівартість там
-   * переносилась на наступні зміни — правка заднім числом потребувала б каскаду).
+   * Оновити середню собівартість («сер. курс», проти якого рахується прибуток)
+   * і перерахувати прибуток зміни.
+   *
+   * ВІДКРИТА зміна: правимо собівартість КАСИ (DeskCostBasis) — вона й є базою
+   * поточної роботи — і перераховуємо прибуток операцій. Використовується
+   * полем «сер. курс» у формі закриття в касира.
+   *
+   * ЗАКРИТА зміна (лише адмін): правка стосується ЛИШЕ цієї зміни — переписуємо
+   * її знімок costBasis і перераховуємо збережені підсумки (прибуток, розбивку
+   * по валютах, касу в доларах, прибуток кожної операції). Собівартість КАСИ не
+   * чіпаємо: вона задається власником і є базою для сьогоднішньої роботи —
+   * правка вчорашнього числа не має ламати сьогоднішню зміну. Каскаду теж
+   * немає: з 19.07.2026 собівартість не еволюціонує між змінами, кожна зміна
+   * рахується проти власного знімка.
    */
   async updateCostBasis(
     shiftId: number,
@@ -346,22 +392,80 @@ export class ShiftsService {
   ) {
     const shift = await this.prisma.shift.findUnique({
       where: { id: shiftId },
-      select: { id: true, status: true, cashDeskId: true, openedById: true },
+      include: { operations: true, cashMovements: true, usdtOperations: true, cashDesk: true },
     });
     if (!shift) throw new NotFoundException('Зміну не знайдено');
-    if (shift.status === 'CLOSED')
-      throw new BadRequestException('Собівартість закритої зміни редагувати не можна');
     if (actor && actor.role !== 'ADMIN' && shift.openedById !== actor.sub)
       throw new BadRequestException('Редагувати можна лише власну зміну');
-    await this.profit.setBasis(shift.cashDeskId, costBasis);
-    await this.profit.recomputeShiftOps(shiftId);
-    return { ok: true, costBasis: await this.profit.getBasis(shift.cashDeskId) };
+
+    if (shift.status !== 'CLOSED') {
+      await this.profit.setBasis(shift.cashDeskId, costBasis);
+      await this.profit.recomputeShiftOps(shiftId);
+      return { ok: true, costBasis: await this.profit.getBasis(shift.cashDeskId) };
+    }
+
+    if (actor && actor.role !== 'ADMIN')
+      throw new BadRequestException('Сер. курс закритої зміни може змінити лише адміністратор');
+
+    // Правимо лише передані валюти — решта лишається зі знімка закриття.
+    const basis: Record<string, number> = { ...((shift.costBasis as Record<string, number>) ?? {}) };
+    for (const [cur, v] of Object.entries(costBasis)) {
+      if (!isNumeraire(cur) && Number(v) > 0) basis[cur] = Number(v);
+    }
+    const sClose = Number(shift.usdSellAtClose ?? 0);
+    if (!(basis.UAH > 0) && sClose > 0) basis.UAH = sClose;
+
+    const before = { profit: Number(shift.profit), profitUsd: Number(shift.profitUsd) };
+    const { wac, perOpUah, profit, profitUsd, profitByCurrency, profitByCurrencyUsd } =
+      await this.computeShiftProfit(shift, { closedAt: shift.closedAt, basisOverride: basis });
+
+    // Нестача/надлишок каси не залежить від собівартості (рахувався за курсами
+    // ПРОДАЖУ, збереженими у valuationRates), тож переносимо збережену дельту
+    // на новий прибуток, а не рахуємо заново по сьогоднішніх курсах.
+    const surplusShort =
+      shift.factualProfit == null ? null : Number(shift.factualProfit) - Number(shift.profit);
+    const till = tillUsdValue((shift.endBalance as Record<string, number>) ?? {}, basis);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      for (const [i, o] of (wac.ops as any[]).entries()) {
+        if (o.id == null) continue;
+        await tx.operation.update({
+          where: { id: o.id },
+          data: { profitUsd: wac.perOp[i], profit: perOpUah[i] },
+        });
+      }
+      return tx.shift.update({
+        where: { id: shiftId },
+        data: {
+          profit,
+          profitUsd,
+          profitByCurrency,
+          profitByCurrencyUsd,
+          costBasis: basis,
+          factualProfit: surplusShort == null ? null : profit + surplusShort,
+          factualProfitUsd:
+            surplusShort == null ? null : profitUsd + (sClose > 0 ? surplusShort / sClose : 0),
+          tillUsd: { byCurrency: till.byCurrency, total: till.total, usdSellRate: sClose, usdtIncluded: false },
+        },
+      });
+    });
+
+    // Повертаємо «було → стало»: адмін має бачити, що саме дала його правка.
+    return {
+      ok: true,
+      costBasis: basis,
+      before,
+      after: { profit, profitUsd },
+      shift: updated,
+    };
   }
 
   /**
-   * Кастомний прибуток зміни від адміна — довідкове число «як порахував
-   * власник», показується поруч із системним; у фінанси не входить.
-   * null/undefined у полі — очистити.
+   * ФАКТИЧНИЙ прибуток зміни, який адмін вписує вручну після закриття —
+   * контрольне значення для звірки алгоритму. Системний profit/profitUsd НЕ
+   * заміщає і нічого не перераховує: сенс у дельті «факт − система»
+   * (див. profitCheck у getReport), за якою шукаємо, де підрахунок хибить.
+   * null/undefined у полі — очистити (дельта в цій валюті не рахується).
    */
   async updateAdminProfit(
     shiftId: number,
@@ -567,13 +671,26 @@ export class ShiftsService {
 
     // Контекст моделі: перехідна собівартість ($-числовник: UAH — сер. курс
     // ₴/$, інші — $-крос) і активні курси точки.
-    const [costBasis, activeRates] = await Promise.all([
+    const [costBasis, activeRates, rateHistory] = await Promise.all([
       this.profit.getBasis(shift.cashDeskId),
       this.prisma.rate.findMany({
         where: { exchangePointId: shift.cashDesk.exchangePointId, status: 'ACTIVE' },
         select: { currency: true, buy: true, sell: true, updatedAt: true },
       }),
+      // Уся історія курсів точки (ACTIVE + INACTIVE) — щоб звірка міряла кожну
+      // операцію курсом, який ДІЯВ на її момент. Інакше зміна курсу вдень
+      // переписувала б «як рахував касир» заднім числом.
+      this.prisma.rate.findMany({
+        where: { exchangePointId: shift.cashDesk.exchangePointId },
+        select: { currency: true, buy: true, sell: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      }),
     ]);
+    const historyByCurrency: Record<string, typeof rateHistory> = {};
+    for (const r of rateHistory) (historyByCurrency[r.currency] ??= []).push(r);
+    const timelines = new Map(
+      Object.entries(historyByCurrency).map(([cur, rows]) => [cur, buildRateTimeline(rows)]),
+    );
 
     const { operations, cashMovements, usdtOperations, reconciliations, ...shiftMeta } = shift;
     return reportDatesToKyiv({
@@ -602,6 +719,50 @@ export class ShiftsService {
       },
       wacCostBasis: costBasis,
       activeRates,
+      // Звірка системного прибутку з фактичним, який вписав адмін після закриття.
+      // delta = факт − система; ненульова дельта означає, що алгоритм підрахунку
+      // розходиться з реальністю — розбір починається звідси, далі по
+      // profitByCurrencyUsd / wacCostBasis / operations.
+      profitCheck: {
+        systemUsd: Number(shift.profitUsd),
+        systemUah: Number(shift.profit),
+        factUsd: shift.adminProfitUsd == null ? null : Number(shift.adminProfitUsd),
+        factUah: shift.adminProfitUah == null ? null : Number(shift.adminProfitUah),
+        deltaUsd: shift.adminProfitUsd == null ? null : Number(shift.adminProfitUsd) - Number(shift.profitUsd),
+        deltaUah: shift.adminProfitUah == null ? null : Number(shift.adminProfitUah) - Number(shift.profit),
+        note: shift.adminProfitNote,
+        byCurrencyUsd: shift.profitByCurrencyUsd,
+        byCurrencyUah: shift.profitByCurrency,
+      },
+      // Звірка «спред-метод касира vs модель»: та сама зміна, порахована так,
+      // як її рахує касир на папері, і розклад розриву по причинах. Це
+      // ДІАГНОСТИКА (у прибуток не входить) — відповідь на «я порахувала 3250,
+      // а у фінансах менше»: видно, скільки з різниці лише переїхало в часі.
+      spreadCheck: (() => {
+        const sc = spreadCheck(
+          shift.operations as any,
+          (cur, at) => timelines.get(cur)?.at(new Date(at ?? 0)) ?? null,
+        );
+        // Місток від торгового результату до підсумку зміни: маржа USDT і
+        // доходи/витрати каси (оренда, зарплата, кешбек) у спред-методі не
+        // враховані взагалі — саме вони «з'їдають» решту.
+        const usdtUah = usdtProfit(shift.usdtOperations as any);
+        const flowsUah = (shift.cashMovements as any[])
+          .filter((m: any) => !m.cancelled && (m.expenseCategory || m.incomeCategory))
+          .reduce((s: number, m: any) => s + Number(m.profit ?? 0), 0);
+        // Відкрита зміна ще не має збереженого підсумку (shift.profit = 0), тож
+        // рахуємо живий тією ж формулою, що й «Фінанси → По змінах». Інакше
+        // місток у поточній зміні вів би до «прибуток зміни 0 ₴» — рівно та
+        // хибна нульова цифра, через яку почався весь розбір.
+        const tradeUah = sc.systemUah + sc.byReason.skipped.systemUah;
+        return {
+          ...sc,
+          usdtUah,
+          flowsUah,
+          shiftProfitUah:
+            shift.status === 'CLOSED' ? Number(shift.profit) : tradeUah + usdtUah + flowsUah,
+        };
+      })(),
     });
   }
 

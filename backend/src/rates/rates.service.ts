@@ -1,8 +1,9 @@
-import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
+import { Injectable, Optional, ConflictException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { renderRateCardPng, RateCardRow, Trend, CardTheme, CURRENCY_NAMES } from '../telegram/rate-card';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class RatesService {
@@ -10,6 +11,9 @@ export class RatesService {
     private prisma: PrismaService,
     private settings: SettingsService,
     private telegram: TelegramService,
+    // Optional: сповіщення не критичні, і без них сервіс має лишатись робочим
+    // (той самий підхід, що в operations/shifts — там теж this.notifications?.).
+    @Optional() private notifications?: NotificationsService,
   ) {}
 
   async getByPoint(exchangePointId: number) {
@@ -32,6 +36,13 @@ export class RatesService {
     buy: number;
     sell: number;
   }, userId: number) {
+    // Попередній курс потрібен ДО транзакції — щоб сповістити каси у форматі
+    // «було → стало». Після деактивації старого рядка це вже не дістати.
+    const prev = await this.prisma.rate.findFirst({
+      where: { exchangePointId: dto.exchangePointId, currency: dto.currency, status: 'ACTIVE' },
+      select: { buy: true, sell: true },
+    });
+
     try {
       // Деактивація старого + створення нового — атомарно. Unique-індекс
       // Rate_point_currency_active_key гарантує один ACTIVE на точку+валюту.
@@ -52,6 +63,22 @@ export class RatesService {
           },
         }),
       ]);
+
+      // Сповіщення на всі ВІДКРИТІ каси точки. Каса й так перечитує курси що
+      // 15 с і показує банер, але тост зникає — а в журналі сповіщень лишається
+      // слід «о котрій змінили і на скільки». Без зміни значень не турбуємо.
+      const changed =
+        !prev || Number(prev.buy) !== Number(dto.buy) || Number(prev.sell) !== Number(dto.sell);
+      if (changed) {
+        const f = (v: unknown) => Number(v).toFixed(2);
+        const was = prev ? `${f(prev.buy)}/${f(prev.sell)} → ` : '';
+        void this.notifications?.notifyOpenShiftCashiers(
+          dto.exchangePointId,
+          `Курс ${dto.currency}: ${was}${f(dto.buy)}/${f(dto.sell)}`,
+          'RATE',
+        );
+      }
+
       // Публікація в канали — лише вручну кнопкою «Опублікувати» (publishPoint).
       // Автопост при зміні курсу навмисно не робимо.
       return created;

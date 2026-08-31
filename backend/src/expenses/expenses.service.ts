@@ -3,6 +3,11 @@ import { PrismaService } from '../prisma/prisma.service';
 
 // Витрати точки (оренда, зарплати, комунальні тощо). Віднімаються від валового
 // прибутку у Фінансах, щоб бачити чистий результат.
+//
+// Скасування — СТОРНО, не видалення: документ лишається в журналі з поміткою,
+// але ніде не рахується. Витрата впливає на фінанси точки, тож її зникнення
+// без сліду неможливо ні пояснити («де оренда 4 500?»), ні відкотити. Те саме
+// правило діє для Operation / UsdtOperation / CashMovement.
 @Injectable()
 export class ExpensesService {
   constructor(private prisma: PrismaService) {}
@@ -12,6 +17,8 @@ export class ExpensesService {
     return { gte: new Date(date + 'T00:00:00'), lte: new Date(date + 'T23:59:59.999') };
   }
 
+  // Журнал показує і сторновані (фронт малює їх закресленими) — у цьому й сенс
+  // сторно: слід лишається. Підсумки їх не беруть (див. sumByPoint).
   async findAll(params: { pointId?: number; date?: string } = {}) {
     const dateRange = this.range(params.date);
     return this.prisma.expense.findMany({
@@ -41,17 +48,35 @@ export class ExpensesService {
     });
   }
 
-  async remove(id: number) {
+  /** Сторно витрати. Повторне сторно — помилка, щоб не затирати автора й час. */
+  async cancel(id: number, note?: string) {
     const exists = await this.prisma.expense.findUnique({ where: { id } });
     if (!exists) throw new NotFoundException('Витрату не знайдено');
-    return this.prisma.expense.delete({ where: { id } });
+    if (exists.cancelled) throw new BadRequestException('Цю витрату вже скасовано');
+    return this.prisma.expense.update({
+      where: { id },
+      data: { cancelled: true, cancelNote: note?.trim() || null, cancelledAt: new Date() },
+    });
+  }
+
+  /**
+   * Витрати за період списком (дата + сума) — для денної серії на «Огляді».
+   * Групування по днях робить FinanceService: тут не знаємо ні його ключа дня,
+   * ні часового поясу звіту.
+   */
+  async listForSeries(from: Date, to: Date): Promise<{ date: Date; amount: unknown }[]> {
+    return this.prisma.expense.findMany({
+      where: { date: { gte: from, lte: to }, cancelled: false },
+      select: { date: true, amount: true },
+    });
   }
 
   /** Сума витрат по точках за період — для Фінансів. Повертає { [pointId]: сума }. */
   async sumByPoint(from: Date, to: Date): Promise<Record<number, number>> {
     const rows = await this.prisma.expense.groupBy({
       by: ['exchangePointId'],
-      where: { date: { gte: from, lte: to } },
+      // Сторновані витрати не зменшують прибуток — відсічка на рівні запиту.
+      where: { date: { gte: from, lte: to }, cancelled: false },
       _sum: { amount: true },
     });
     const map: Record<number, number> = {};

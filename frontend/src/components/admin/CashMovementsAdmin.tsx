@@ -14,6 +14,10 @@ type Movement = {
   source?: string;
   note?: string;
   createdAt: string;
+  cancelled?: boolean;
+  // Дохід/витрата руху готівки — суми, що входять у прибуток зміни.
+  incomeCategory?: string | null;
+  expenseCategory?: string | null;
   createdBy?: { name: string };
   cashDesk?: { id?: number; name: string; exchangePoint?: { id?: number; name: string } };
   shift?: { number: string };
@@ -103,6 +107,7 @@ export default function CashMovementsAdmin() {
   const totals = useMemo(() => {
     const t: Record<string, number> = {};
     for (const m of filtered) {
+      if (m.cancelled) continue; // сторнований документ не рухав готівку
       const v = Number(m.amount) * (m.direction === 'IN' ? 1 : -1);
       t[m.currency] = (t[m.currency] ?? 0) + v;
     }
@@ -217,7 +222,7 @@ export default function CashMovementsAdmin() {
                     {list.map((m) => {
                       const isIn = m.direction === 'IN';
                       return (
-                        <tr key={m.id} className="border-b last:border-0 hover:bg-gray-50">
+                        <tr key={m.id} className={`border-b last:border-0 hover:bg-gray-50 ${m.cancelled ? 'opacity-40 line-through' : ''}`}>
                           <td className="py-1.5 px-2 text-gray-500 whitespace-nowrap">
                             {format(new Date(m.createdAt), 'HH:mm')}
                           </td>
@@ -240,12 +245,22 @@ export default function CashMovementsAdmin() {
                             {isIn ? '+' : '−'}{fmtNum(m.amount)}
                           </td>
                           <td className="py-1.5 px-2 text-gray-600">{m.currency}</td>
-                          <td className="py-1.5 px-2 text-gray-500">{m.source || '—'}</td>
+                          <td className="py-1.5 px-2 text-gray-500">
+                            {m.source || '—'}
+                            {/* Дохід/витрата входять у прибуток зміни — інакше рядок
+                                читається як нейтральний рух готівки. */}
+                            {(m.incomeCategory || m.expenseCategory) && (
+                              <span className={`ml-1 text-[11px] font-semibold ${m.incomeCategory ? 'text-green-700' : 'text-red-600'}`}>
+                                {m.incomeCategory ? '+' : '−'}прибуток · {m.incomeCategory ?? m.expenseCategory}
+                              </span>
+                            )}
+                          </td>
                           <td className="py-1.5 px-2 text-gray-500 whitespace-nowrap">{m.createdBy?.name || '—'}</td>
                           <td className="py-1.5 px-2 text-gray-400">
                             <span className="text-gray-500">{m.number}</span>
                             {m.note && <span className="italic"> · {m.note}</span>}
                             {m.shift?.number && <span className="text-gray-300"> · зміна {m.shift.number}</span>}
+                            {m.cancelled && <span className="text-gray-400"> · сторно</span>}
                           </td>
                         </tr>
                       );

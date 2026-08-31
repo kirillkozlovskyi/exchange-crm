@@ -18,6 +18,16 @@ describe('cash-movements.util', () => {
     expect(result).toEqual({ USD: 700, UAH: 7000 });
   });
 
+  it('сторнований рух не змінює касу — помилковий документ має зникнути з балансу', () => {
+    // Касир увів інкасацію 100 000 ₴ помилково; після сторно каса має бути
+    // такою, ніби документа не було. Відсічка живе тут, бо через цю утиліту
+    // рахують ВСІ місця (закриття зміни, перевірка інкасації, баланс компанії).
+    const result = applyCashMovements({ UAH: 100000 }, [
+      { direction: 'OUT', currency: 'UAH', amount: 100000, cancelled: true },
+    ]);
+    expect(result).toEqual({ UAH: 100000 });
+  });
+
   it('порожній список не змінює баланс', () => {
     expect(applyCashMovements({ USD: 500 }, [])).toEqual({ USD: 500 });
   });

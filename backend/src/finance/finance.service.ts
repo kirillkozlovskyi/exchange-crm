@@ -31,15 +31,29 @@ export class FinanceService {
   }
 
   /**
-   * Серія «прибуток по днях» за останні N днів (для дашборда): сума op.profitUsd
-   * (нативний $) + маржа USDT, згрупована по днях; поруч гривневий знімок.
+   * Серія «прибуток по днях» за останні N днів (для дашборда «Огляд»).
+   *
+   * Віддає ті самі складові, що й підсумок періоду, і рахує netProfit ТІЄЮ Ж
+   * формулою (валовий + доходи за послуги − витрати). Раніше серія знала лише
+   * про торгівлю, і графік розходився з «Фінансами» на всю оренду й зарплату
+   * (30.08 KURSOK: 5 360 ₴ на графіку проти 790 ₴ у фінансах). Дві різні
+   * відповіді на питання «скільки заробили» — найшвидший спосіб втратити
+   * довіру до звітів, тим паче після скарги на розбіжність.
+   *
+   * Обережно з подвійним рахунком: рух готівки з категорією ВИТРАТИ (кешбек)
+   * створює парний документ Expense, тож у витрати він потрапляє звідти —
+   * знімок m.profit тут брати не можна. Дохід за послугу парного документа не
+   * має, його беремо з руху.
+   *
+   * netProfit лише в ₴: витрати ведуться в гривні, і вигадувати для них курс
+   * назад у долари — гірше, ніж чесно різні бази (так само в summary()).
    */
   async getDailySeries(days = 14) {
     const n = Math.min(Math.max(Math.trunc(days) || 14, 1), 90);
     const to = endOfDay(new Date());
     const from = startOfDay(subDays(new Date(), n - 1));
 
-    const [operations, usdtOps] = await Promise.all([
+    const [operations, usdtOps, incomes, expenses] = await Promise.all([
       this.prisma.operation.findMany({
         where: { createdAt: { gte: from, lte: to }, cancelled: false },
         select: { createdAt: true, profit: true, profitUsd: true },
@@ -50,35 +64,165 @@ export class FinanceService {
         where: { createdAt: { gte: from, lte: to }, cancelled: false },
         select: { createdAt: true, profitUah: true, profitUsd: true, settleAmount: true, settleRate: true, usdtAmount: true, side: true },
       }),
+      // Доходи за послуги (перевірка валюти) — підкріплення з категорією доходу.
+      this.prisma.cashMovement.findMany({
+        where: { createdAt: { gte: from, lte: to }, cancelled: false, NOT: { incomeCategory: null } },
+        select: { createdAt: true, profit: true, profitUsd: true },
+      }),
+      // Витрати точок: оренда, зарплати + парні документи кешбеку/витрати каси.
+      this.expenses.listForSeries(from, to),
     ]);
 
     const dayKey = (d: Date | string) => format(new Date(d), 'yyyy-MM-dd');
+    const bump = (m: Record<string, number>, k: string, v: number) => (m[k] = (m[k] ?? 0) + v);
     const profitByDay: Record<string, number> = {};
     const profitUsdByDay: Record<string, number> = {};
+    const incomeByDay: Record<string, number> = {};
+    const incomeUsdByDay: Record<string, number> = {};
+    const expensesByDay: Record<string, number> = {};
     const countByDay: Record<string, number> = {};
+
     for (const op of operations) {
       const k = dayKey(op.createdAt);
-      profitByDay[k] = (profitByDay[k] ?? 0) + Number(op.profit);
-      profitUsdByDay[k] = (profitUsdByDay[k] ?? 0) + Number(op.profitUsd);
-      countByDay[k] = (countByDay[k] ?? 0) + 1;
+      bump(profitByDay, k, Number(op.profit));
+      bump(profitUsdByDay, k, Number(op.profitUsd));
+      bump(countByDay, k, 1);
     }
     for (const u of usdtOps) {
       const k = dayKey(u.createdAt);
-      profitByDay[k] = (profitByDay[k] ?? 0) + Number(u.profitUah);
-      profitUsdByDay[k] = (profitUsdByDay[k] ?? 0) + usdtProfitUsd([u as any]);
+      bump(profitByDay, k, Number(u.profitUah));
+      bump(profitUsdByDay, k, usdtProfitUsd([u as any]));
     }
+    for (const m of incomes) {
+      const k = dayKey(m.createdAt);
+      bump(incomeByDay, k, Number(m.profit ?? 0));
+      bump(incomeUsdByDay, k, Number(m.profitUsd ?? 0));
+    }
+    for (const e of expenses) bump(expensesByDay, dayKey(e.date), Number(e.amount));
 
-    const series: { date: string; profit: number; profitUsd: number; operations: number }[] = [];
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    const series: {
+      date: string; profit: number; profitUsd: number; income: number; incomeUsd: number;
+      expenses: number; netProfit: number; operations: number;
+    }[] = [];
     for (let i = n - 1; i >= 0; i--) {
       const key = format(subDays(new Date(), i), 'yyyy-MM-dd');
+      const profit = profitByDay[key] ?? 0;
+      const income = incomeByDay[key] ?? 0;
+      const exp = expensesByDay[key] ?? 0;
       series.push({
         date: key,
-        profit: Math.round((profitByDay[key] ?? 0) * 100) / 100,
-        profitUsd: Math.round((profitUsdByDay[key] ?? 0) * 100) / 100,
+        // Валовий торговий результат (₴-знімок і нативний $) — як у summary().
+        profit: r2(profit),
+        profitUsd: r2(profitUsdByDay[key] ?? 0),
+        income: r2(income),
+        incomeUsd: r2(incomeUsdByDay[key] ?? 0),
+        expenses: r2(exp),
+        // Те саме число, що «чистий прибуток» на сторінці Фінансів.
+        netProfit: r2(profit + income - exp),
         operations: countByDay[key] ?? 0,
       });
     }
     return series;
+  }
+
+  /**
+   * Деталізація періоду ПО ДНЯХ І ЗМІНАХ: підсумку «за сьогодні / за тиждень»
+   * власниці замало — потрібно бачити кожну зміну окремо (яка каса, хто
+   * працював, скільки заробила).
+   *
+   * Беремо зміни, що ПЕРЕТИНАЮТЬСЯ з періодом, а не лише відкриті в ньому.
+   * Нічна зміна KURSOK відкривається ввечері й закривається наступного дня:
+   * за фільтром «відкрита сьогодні» вона зникала з «За сьогодні» цілком, хоча
+   * саме її операції формували денний підсумок вище — звідси і питання «а де
+   * мої 400 USDG, вони ж у цій зміні». Зміну, що почалась раніше періоду,
+   * показуємо в його першому дні з поміткою spansPeriodStart.
+   *
+   * Увага: підсумок періоду вище ріже за ДАТОЮ ОПЕРАЦІЇ, а цей блок — за
+   * ЗМІНАМИ. Для змін через північ це різні числа, і так і має бути: одне
+   * питання «скільки заробили 30-го», інше — «скільки заробила ця зміна».
+   *
+   * Прибуток закритої зміни — збережений підсумок (shift.profit/profitUsd: вже
+   * з маржею USDT та доходами/витратами руху готівки). Відкрита ще не має
+   * підсумку, тож рахуємо живий тією ж формулою — інакше поточна зміна
+   * показувала б нуль.
+   */
+  async getShiftsByDay(from: Date, to: Date) {
+    const shifts = await this.prisma.shift.findMany({
+      where: {
+        openedAt: { lte: to },
+        OR: [{ closedAt: { gte: from } }, { closedAt: null }],
+      },
+      orderBy: { openedAt: 'desc' },
+      include: {
+        cashDesk: { include: { exchangePoint: { select: { id: true, name: true } } } },
+        openedBy: { select: { id: true, name: true } },
+        operations: { select: { profit: true, profitUsd: true, cancelled: true } },
+        usdtOperations: true,
+        cashMovements: {
+          select: { profit: true, profitUsd: true, cancelled: true, incomeCategory: true, expenseCategory: true },
+        },
+      },
+    });
+
+    const rows = shifts.map((sh) => {
+      const live = sh.status !== 'CLOSED';
+      const ops = sh.operations.filter((o) => !o.cancelled);
+      const flows = sh.cashMovements.filter(
+        (m) => !m.cancelled && (m.incomeCategory || m.expenseCategory),
+      );
+      const profit = live
+        ? ops.reduce((s, o) => s + Number(o.profit), 0) +
+          usdtProfit(sh.usdtOperations as any) +
+          flows.reduce((s, m) => s + Number(m.profit ?? 0), 0)
+        : Number(sh.profit);
+      const profitUsd = live
+        ? ops.reduce((s, o) => s + Number(o.profitUsd), 0) +
+          usdtProfitUsd(sh.usdtOperations as any) +
+          flows.reduce((s, m) => s + Number(m.profitUsd ?? 0), 0)
+        : Number(sh.profitUsd);
+
+      return {
+        id: sh.id,
+        number: sh.number,
+        status: sh.status,
+        openedAt: sh.openedAt,
+        closedAt: sh.closedAt,
+        // Зміна почалась до початку періоду (нічна) — фронт має це показати,
+        // інакше «зміна о 18:49» у списку за сьогодні виглядає помилкою.
+        spansPeriodStart: sh.openedAt < from,
+        pointName: sh.cashDesk.exchangePoint?.name ?? '',
+        deskName: sh.cashDesk.name,
+        cashierName: sh.openedBy?.name ?? '',
+        operationsCount: ops.length + sh.usdtOperations.filter((u: any) => !u.cancelled).length,
+        profit,
+        profitUsd,
+        // Доходи/витрати каси всередині зміни — щоб було видно, що саме
+        // «зробило» різницю між торговим результатом і підсумком зміни.
+        income: flows.reduce((s, m) => s + Math.max(Number(m.profit ?? 0), 0), 0),
+        expenses: flows.reduce((s, m) => s + Math.min(Number(m.profit ?? 0), 0), 0),
+        // Факт від адміна — щоб розбіжність було видно й тут, не тільки у «Змінах».
+        adminProfitUsd: sh.adminProfitUsd == null ? null : Number(sh.adminProfitUsd),
+        adminProfitUah: sh.adminProfitUah == null ? null : Number(sh.adminProfitUah),
+      };
+    });
+
+    // Групуємо за днем відкриття, але зміну, що почалась до періоду, кладемо
+    // в перший день періоду — інакше «За сьогодні» містило б заголовок учора.
+    const byDay = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const key = format(r.spansPeriodStart ? from : new Date(r.openedAt), 'yyyy-MM-dd');
+      (byDay.get(key) ?? byDay.set(key, []).get(key)!).push(r);
+    }
+    return Array.from(byDay.entries())
+      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+      .map(([date, list]) => ({
+        date,
+        profit: list.reduce((s, r) => s + r.profit, 0),
+        profitUsd: list.reduce((s, r) => s + r.profitUsd, 0),
+        operationsCount: list.reduce((s, r) => s + r.operationsCount, 0),
+        shifts: list,
+      }));
   }
 
   private async summary(from: Date, to: Date) {
@@ -165,11 +309,16 @@ export class FinanceService {
 
     // Витрати по точках за період → чистий прибуток = валовий − витрати (₴).
     const expensesByPoint = await this.expenses.sumByPoint(from, to);
+    // Доходи від послуг (плата за перевірку валюти тощо) — підкріплення каси з
+    // категорією доходу. Це не торгівля, тож у валовий торговий прибуток їх не
+    // домішуємо: окремий рядок, який входить у ЧИСТИЙ прибуток (як витрати, але
+    // зі знаком «+»). Сторновані рухи не рахуються.
+    const incomeByPoint = await this.incomeByPoint(from, to);
 
-    // Точки, де були лише витрати (без операцій), теж показуємо.
-    const missingIds = Object.keys(expensesByPoint)
-      .map(Number)
-      .filter((id) => !byPoint[String(id)]);
+    // Точки, де були лише витрати/доходи (без операцій), теж показуємо.
+    const missingIds = Array.from(
+      new Set([...Object.keys(expensesByPoint), ...Object.keys(incomeByPoint)].map(Number)),
+    ).filter((id) => !byPoint[String(id)]);
     if (missingIds.length) {
       const pts = await this.prisma.exchangePoint.findMany({
         where: { id: { in: missingIds } },
@@ -233,13 +382,61 @@ export class FinanceService {
       const byCashier = Object.values(cashiers).sort((a, b) => b.profitUsd - a.profitUsd);
 
       const expenses = expensesByPoint[Number(pid)] ?? 0;
-      return { ...rest, expenses, netProfit: rest.totalProfit - expenses, byDesk, byCashier };
+      const inc = incomeByPoint[Number(pid)] ?? { uah: 0, usd: 0, byCategory: {} };
+      return {
+        ...rest,
+        expenses,
+        income: inc.uah,
+        incomeUsd: inc.usd,
+        incomeByCategory: inc.byCategory,
+        netProfit: rest.totalProfit + inc.uah - expenses,
+        byDesk,
+        byCashier,
+      };
     });
 
     const totalProfit = points.reduce((s, p) => s + p.totalProfit, 0);
     const totalProfitUsd = points.reduce((s, p) => s + p.totalProfitUsd, 0);
     const totalExpenses = points.reduce((s, p) => s + p.expenses, 0);
-    const totalNetProfit = totalProfit - totalExpenses;
-    return { totalProfit, totalProfitUsd, totalExpenses, totalNetProfit, points };
+    const totalIncome = points.reduce((s, p) => s + p.income, 0);
+    const totalIncomeUsd = points.reduce((s, p) => s + p.incomeUsd, 0);
+    const totalNetProfit = totalProfit + totalIncome - totalExpenses;
+    return {
+      totalProfit,
+      totalProfitUsd,
+      totalExpenses,
+      totalIncome,
+      totalIncomeUsd,
+      totalNetProfit,
+      points,
+    };
+  }
+
+  /**
+   * Доходи від послуг по точках за період: підкріплення каси з категорією
+   * доходу (плата за перевірку валюти тощо). Знімок впливу на прибуток
+   * зберігається на самому русі при створенні (₴ і $), тож тут лише сумуємо.
+   */
+  private async incomeByPoint(from: Date, to: Date) {
+    const rows = await this.prisma.cashMovement.findMany({
+      where: { createdAt: { gte: from, lte: to }, cancelled: false, NOT: { incomeCategory: null } },
+      select: {
+        incomeCategory: true,
+        profit: true,
+        profitUsd: true,
+        cashDesk: { select: { exchangePointId: true } },
+      },
+    });
+    const byPoint: Record<number, { uah: number; usd: number; byCategory: Record<string, number> }> = {};
+    for (const r of rows) {
+      const pid = r.cashDesk.exchangePointId;
+      const agg = (byPoint[pid] ??= { uah: 0, usd: 0, byCategory: {} });
+      const uah = Number(r.profit ?? 0);
+      agg.uah += uah;
+      agg.usd += Number(r.profitUsd ?? 0);
+      const cat = r.incomeCategory ?? 'Дохід';
+      agg.byCategory[cat] = (agg.byCategory[cat] ?? 0) + uah;
+    }
+    return byPoint;
   }
 }

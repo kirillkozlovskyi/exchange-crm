@@ -31,11 +31,12 @@ export class ExpensesController {
     return this.service.create(dto);
   }
 
-  // Видаляти — лише адмін.
+  // Сторно витрати — лише адмін. Метод лишається DELETE (фронт і звички не
+  // ламаємо), але запис не видаляється: див. ExpensesService.cancel.
   @Delete(':id')
   @UseGuards(RolesGuard)
   @Roles('ADMIN')
-  remove(@Param('id', ParseIntPipe) id: number) {
-    return this.service.remove(id);
+  remove(@Param('id', ParseIntPipe) id: number, @Query('note') note?: string) {
+    return this.service.cancel(id, note);
   }
 }

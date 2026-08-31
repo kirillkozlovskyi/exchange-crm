@@ -16,6 +16,120 @@ const STATUS: Record<string, { label: string; cls: string }> = {
 
 const num = (v: any) => Number(v ?? 0);
 
+// Фактичний прибуток зміни, вписаний адміном вручну після закриття
+// (adminProfit*). Це НЕ заміна системного числа: обидва показуються поруч, а
+// головне — їхня різниця. Дельта і є сигналом, що алгоритм підрахунку прибутку
+// розходиться з реальністю; за нею потім розбираємось, звідки взялась різниця.
+const hasFact = (s: any) => s.adminProfitUsd != null || s.adminProfitUah != null;
+// Дельта «факт − система». null, якщо адмін не вписав число в цій валюті.
+const factDeltaUsd = (s: any) => (s.adminProfitUsd != null ? num(s.adminProfitUsd) - num(s.profitUsd) : null);
+const factDeltaUah = (s: any) => (s.adminProfitUah != null ? num(s.adminProfitUah) - num(s.profit) : null);
+// Дрібні копійки — не розбіжність, а округлення.
+const significant = (d: number | null) => d != null && Math.abs(d) >= 0.01;
+
+// ── Звірка «як рахує касир» проти моделі ─────────────────────────────────────
+// Власниця рахує кожну угоду окремо і одразу (купив дешевше курсу продажу —
+// різниця в кишені), а модель визнає прибуток у момент реалізації позиції. Тому
+// денне число у «Фінансах» менше за її підрахунок, і без пояснення це читається
+// як «програма недорахувала». Місток показує кожен крок від її числа до
+// підсумку зміни — видно, скільки лише переїхало в часі, а скільки з'їли
+// оренда/зарплата. У прибуток нічого з цього не входить, це діагностика.
+const SPREAD_REASONS: { key: string; label: string; hint: string }[] = [
+  {
+    key: 'sell-numeraire',
+    label: 'продаж долара ще не дає прибутку',
+    hint: 'Долар — мірило, а не товар: продаж лише купує гривню й переставляє її сер. курс. Прибуток зайде, коли ці гривні викуплять долар дешевше.',
+  },
+  {
+    key: 'buy-goods',
+    label: 'купівля валюти ще не дає прибутку',
+    hint: 'EUR/PLN заходять у касу за собівартістю. Прибуток по них реалізується в день продажу.',
+  },
+  {
+    key: 'basis',
+    label: 'рахунок проти сер. курсу, а не курсу дня',
+    hint: 'Відкуп долара й продаж валюти модель міряє перенесеною собівартістю каси, а не сьогоднішнім курсом. Може бути і в плюс.',
+  },
+];
+
+function SpreadCheck({ sc }: { sc: any }) {
+  const [open, setOpen] = useState(false);
+  if (!sc || (!sc.spreadUah && !sc.systemUah)) return null;
+  const line = (v: number) => (v >= 0 ? 'text-green-600' : 'text-red-600');
+  const signed = (v: number) => `${v >= 0 ? '+' : ''}${fmtMoney(v)} ₴`;
+  const steps = SPREAD_REASONS.map((r) => ({ ...r, delta: -num(sc.byReason?.[r.key]?.deltaUah) }))
+    .filter((r) => Math.abs(r.delta) >= 0.01);
+  const crossUah = num(sc.byReason?.skipped?.systemUah);
+  const crossCount = num(sc.byReason?.skipped?.count);
+
+  return (
+    <div className="bg-white rounded-lg border border-gray-200 p-3">
+      <button onClick={() => setOpen(!open)} className="w-full flex items-center justify-between gap-2 text-left">
+        <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+          <span className="text-gray-300 mr-1">{open ? '▾' : '▸'}</span>
+          Звірка з підрахунком «по угодах»
+        </h4>
+        <span className="text-xs whitespace-nowrap">
+          <span className="text-gray-400">по угодах </span>
+          <span className="font-semibold text-gray-700">{fmtMoney(sc.spreadUah)} ₴</span>
+          <span className="text-gray-400"> → зміна </span>
+          <span className="font-semibold text-gray-700">{fmtMoney(sc.shiftProfitUah)} ₴</span>
+        </span>
+      </button>
+
+      {open && (
+        <div className="mt-2 space-y-1 text-sm">
+          <div className="flex justify-between gap-3 py-1">
+            <span title="Кожна угода окремо: купівля — різниця з курсом продажу точки, продаж — з курсом купівлі. Долари всіх видів міряються курсом USD.">
+              Якщо рахувати по кожній угоді
+            </span>
+            <span className="font-semibold whitespace-nowrap">{fmtMoney(sc.spreadUah)} ₴</span>
+          </div>
+          {steps.map((r) => (
+            <div key={r.key} className="flex justify-between gap-3 py-1 pl-4 text-gray-500" title={r.hint}>
+              <span className="border-b border-dotted border-gray-300">{r.label}</span>
+              <span className={`whitespace-nowrap font-medium ${line(r.delta)}`}>{signed(r.delta)}</span>
+            </div>
+          ))}
+          {Math.abs(crossUah) >= 0.01 && (
+            <div className="flex justify-between gap-3 py-1 pl-4 text-gray-500"
+                 title="Крос-обмін не має простої формули «спред × сума», тож у звірку не входить — його прибуток додається як є.">
+              <span className="border-b border-dotted border-gray-300">крос-обмін ({crossCount}) — не звірявся</span>
+              <span className={`whitespace-nowrap font-medium ${line(crossUah)}`}>{signed(crossUah)}</span>
+            </div>
+          )}
+          <div className="flex justify-between gap-3 py-1 border-t border-gray-100 font-semibold">
+            <span>Торговий результат моделі</span>
+            <span className="whitespace-nowrap">{fmtMoney(num(sc.systemUah) + crossUah)} ₴</span>
+          </div>
+          {Math.abs(num(sc.usdtUah)) >= 0.01 && (
+            <div className="flex justify-between gap-3 py-1 pl-4 text-gray-500">
+              <span>маржа USDT</span>
+              <span className={`whitespace-nowrap font-medium ${line(num(sc.usdtUah))}`}>{signed(num(sc.usdtUah))}</span>
+            </div>
+          )}
+          {Math.abs(num(sc.flowsUah)) >= 0.01 && (
+            <div className="flex justify-between gap-3 py-1 pl-4 text-gray-500"
+                 title="Оренда, зарплата, кешбек — готівка йде з каси без зустрічного надходження. У підрахунку «по угодах» їх немає взагалі.">
+              <span className="border-b border-dotted border-gray-300">доходи/витрати каси</span>
+              <span className={`whitespace-nowrap font-medium ${line(num(sc.flowsUah))}`}>{signed(num(sc.flowsUah))}</span>
+            </div>
+          )}
+          <div className="flex justify-between gap-3 py-1 border-t border-gray-200 font-bold">
+            <span>Прибуток зміни</span>
+            <span className="whitespace-nowrap">{fmtMoney(sc.shiftProfitUah)} ₴</span>
+          </div>
+          <p className="text-xs text-gray-400 pt-1">
+            Різниця не втрачена: прибуток визнається в момент реалізації, а не в момент угоди.
+            Куплені сьогодні євро й продані сьогодні долари віддадуть свою маржу пізніше, тож за
+            тиждень-місяць обидва підрахунки сходяться.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Section({ title, count, actions, children }: { title: string; count?: number; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="bg-white rounded-lg border border-gray-200 p-3">
@@ -31,7 +145,10 @@ function Section({ title, count, actions, children }: { title: string; count?: n
 }
 
 // ── Деталі однієї зміни ──────────────────────────────────────────────────────
-function ShiftDetail({ shiftId }: { shiftId: number }) {
+// Експортується, бо той самий блок відкривається і з «Фінанси → По змінах»:
+// власниці потрібні деталі зміни (оборот по валютах, операції, рух готівки)
+// там, де вона дивиться підсумки, а не лише у вкладці «Зміни».
+export function ShiftDetail({ shiftId, onProfitSaved }: { shiftId: number; onProfitSaved?: (patch: any) => void }) {
   const [d, setD] = useState<any>(null);
   const [orgName, setOrgName] = useState('');
   // Фільтри таблиці операцій зміни.
@@ -46,9 +163,69 @@ function ShiftDetail({ shiftId }: { shiftId: number }) {
   const [apUah, setApUah] = useState('');
   const [apNote, setApNote] = useState('');
   const [apSaving, setApSaving] = useState(false);
+  // Сторно помилкового руху готівки (id рядка, який зараз скасовується).
+  const [stornoId, setStornoId] = useState<number | null>(null);
+  // Сер. курс (собівартість), проти якого рахувався прибуток: правка + перерахунок.
+  const [cbEdit, setCbEdit] = useState(false);
+  const [cbVals, setCbVals] = useState<Record<string, string>>({});
+  // Значення на момент відкриття форми — щоб надіслати ЛИШЕ реально змінені.
+  // Інакше збережене «як є» число (1.141667518) поїхало б від округлення до
+  // 4 знаків, які показуємо, і прибуток зрушив би без жодної правки.
+  const [cbOrig, setCbOrig] = useState<Record<string, string>>({});
+  const [cbSaving, setCbSaving] = useState(false);
+  // «Було → стало» після перерахунку — щоб адмін бачив, що дала його правка.
+  const [cbResult, setCbResult] = useState<{ before: any; after: any } | null>(null);
+  const reload = () => api.get(`/shifts/${shiftId}`).then(({ data }) => setD(data)).catch(() => setD(null));
   useEffect(() => {
-    api.get(`/shifts/${shiftId}`).then(({ data }) => setD(data)).catch(() => setD(null));
+    reload();
   }, [shiftId]);
+
+  // Сер. курс, проти якого рахується прибуток. Для закритої зміни — знімок
+  // закриття, для відкритої — поточна собівартість каси.
+  const startBasisEdit = (currencies: string[], cb: Record<string, any>) => {
+    const vals: Record<string, string> = {};
+    for (const c of currencies) vals[c] = cb[c] != null ? Number(cb[c]).toFixed(4) : '';
+    setCbVals(vals);
+    setCbOrig(vals);
+    setCbResult(null);
+    setCbEdit(true);
+  };
+  const saveBasis = async () => {
+    const payload: Record<string, number> = {};
+    for (const [cur, v] of Object.entries(cbVals)) {
+      if (v === cbOrig[cur]) continue; // не чіпали — не переписуємо
+      const n = parseFloat(v);
+      if (n > 0) payload[cur] = n;
+    }
+    setCbSaving(true);
+    try {
+      const { data } = await api.patch(`/shifts/${shiftId}/cost-basis`, { costBasis: payload });
+      setCbResult(data.before && data.after ? { before: data.before, after: data.after } : null);
+      if (data.shift) onProfitSaved?.(data.shift); // згорнутий рядок списку — з новим числом
+      await reload();
+      setCbEdit(false);
+    } catch (e: any) {
+      window.alert(e.response?.data?.message ?? 'Не вдалося перерахувати');
+    } finally {
+      setCbSaving(false);
+    }
+  };
+
+  // Помилковий рух готівки (класика: витрата 100 000 ₴ замість 1 000) —
+  // сторно повертає і касу, і прибуток зміни; запис лишається в журналі.
+  const stornoMove = async (m: any) => {
+    const label = `${m.direction === 'IN' ? 'підкріплення' : 'інкасацію'} ${fmtMoney(m.amount)} ${m.currency}`;
+    if (!window.confirm(`Скасувати ${label}? Готівка й прибуток зміни повернуться як були.`)) return;
+    setStornoId(m.id);
+    try {
+      await api.post(`/cash-movements/${m.id}/storno`, { note: 'помилковий запис' });
+      await reload();
+    } catch (e: any) {
+      window.alert(e.response?.data?.message ?? 'Не вдалося скасувати');
+    } finally {
+      setStornoId(null);
+    }
+  };
 
   const startAdminEdit = () => {
     setApUsd(d?.adminProfitUsd != null ? String(Number(d.adminProfitUsd)) : '');
@@ -64,6 +241,7 @@ function ShiftDetail({ shiftId }: { shiftId: number }) {
         profitUsd: parse(apUsd), profitUah: parse(apUah), note: apNote.trim() || null,
       });
       setD((prev: any) => ({ ...prev, ...data }));
+      onProfitSaved?.(data); // щоб згорнутий рядок списку показав нове число одразу
       setApEdit(false);
     } finally {
       setApSaving(false);
@@ -217,12 +395,12 @@ function ShiftDetail({ shiftId }: { shiftId: number }) {
 
     const moveRows = !full ? '' : [...moves]
       .sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt))
-      .map((m) => `<tr>
+      .map((m) => `<tr${m.cancelled ? ' class="void"' : ''}>
         <td>${tm(m.createdAt)}</td>
         <td>${m.number ?? ''}</td>
-        <td>${m.direction === 'IN' ? 'Підкріплення' : 'Інкасація'}</td>
-        <td class="num">${m.direction === 'IN' ? '+' : '−'}${fmt(m.amount)} ${m.currency}</td>
-        <td>${[m.source, m.note].filter(Boolean).join(' · ') || '—'}</td>
+        <td>${m.direction === 'IN' ? 'Підкріплення' : 'Інкасація'}${m.cancelled ? ' (сторно)' : ''}</td>
+        <td class="num">${m.cancelled ? '—' : (m.direction === 'IN' ? '+' : '−') + fmt(m.amount) + ' ' + m.currency}</td>
+        <td>${[m.source, m.note, m.incomeCategory ?? m.expenseCategory].filter(Boolean).join(' · ') || '—'}</td>
       </tr>`).join('');
 
     const usdtRows = !full ? '' : [...usdtOps]
@@ -329,6 +507,14 @@ function ShiftDetail({ shiftId }: { shiftId: number }) {
         <div><span>Торговий прибуток</span><span>${tradingProfitUsd >= 0 ? '+' : ''}${n2(tradingProfitUsd)} $ (${tradingProfit >= 0 ? '+' : ''}${n2(tradingProfit)} ₴)</span></div>
         ${Math.abs(usdtMargin) >= 0.005 ? `<div><span>у т.ч. маржа USDT</span><span>${usdtMarginUsd >= 0 ? '+' : ''}${n2(usdtMarginUsd)} $ (${usdtMargin >= 0 ? '+' : ''}${n2(usdtMargin)} ₴)</span></div>` : ''}
         ${closed ? `<div class="line"><span>Прибуток зміни (збережено)</span><span>${num(d.profitUsd) >= 0 ? '+' : ''}${n2(d.profitUsd)} $ (${num(d.profit) >= 0 ? '+' : ''}${n2(d.profit)} ₴)</span></div>` : ''}
+        ${closed && hasFact(d) ? `<div><span>Фактичний (адмін)${d.adminProfitNote ? ' · ' + d.adminProfitNote : ''}</span><span>${[
+          d.adminProfitUsd != null ? `${num(d.adminProfitUsd) >= 0 ? '+' : ''}${n2(d.adminProfitUsd)} $` : null,
+          d.adminProfitUah != null ? `${num(d.adminProfitUah) >= 0 ? '+' : ''}${n2(d.adminProfitUah)} ₴` : null,
+        ].filter(Boolean).join(' · ')}</span></div>` : ''}
+        ${closed && (significant(factDeltaUsd(d)) || significant(factDeltaUah(d))) ? `<div><span>Розбіжність (факт − система)</span><span>${[
+          significant(factDeltaUsd(d)) ? `${factDeltaUsd(d)! > 0 ? '+' : ''}${n2(factDeltaUsd(d))} $` : null,
+          significant(factDeltaUah(d)) ? `${factDeltaUah(d)! > 0 ? '+' : ''}${n2(factDeltaUah(d))} ₴` : null,
+        ].filter(Boolean).join(' · ')}</span></div>` : ''}
         ${closed && d.tillUsd?.total != null ? `<div><span>Каса в доларах</span><span>${n2(d.tillUsd.total)} $</span></div>` : ''}
       </div>
 
@@ -468,60 +654,230 @@ function ShiftDetail({ shiftId }: { shiftId: number }) {
         {closed && (
           <div className="text-sm text-gray-600 mt-2 pt-2 border-t space-y-1">
             <div>
-              Прибуток зміни: <span className={`font-bold ${num(d.profitUsd) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+              Прибуток зміни (система): <span className={`font-bold ${num(d.profitUsd) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
                 {num(d.profitUsd) >= 0 ? '+' : ''}{fmtMoney(d.profitUsd)} $
               </span>
               <span className="text-gray-400"> ({num(d.profit) >= 0 ? '+' : ''}{fmt(d.profit)} ₴)</span>
             </div>
+            {/* З чого складається прибуток. Ключі — валюти (торгівля) і назви
+                категорій (кешбек, витрата, дохід за послугу). Без цього рядка
+                незрозуміло, чому «−500 ₴» не реагує на правку сер. курсу: там
+                немає торгівлі, лише витрата каси. */}
+            {Object.keys(d.profitByCurrency || {}).length > 0 && (
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-gray-500">
+                <span className="text-gray-400">складається з:</span>
+                {Object.entries(d.profitByCurrency as Record<string, any>).map(([k, v]) => (
+                  <span key={k} className="whitespace-nowrap">
+                    {k}{' '}
+                    <span className={`font-semibold ${num(v) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                      {num(v) >= 0 ? '+' : ''}{fmt(v)} ₴
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {/* Фактичний прибуток від адміна — вхідні дані для розбору, чому
+                системне число розходиться з реальністю. Дельта — головне тут. */}
+            {!apEdit ? (
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span>Фактичний (адмін):</span>
+                  {hasFact(d) ? (
+                    <>
+                      <span className="font-bold text-purple-700">
+                        {d.adminProfitUsd != null && `${num(d.adminProfitUsd) >= 0 ? '+' : ''}${fmtMoney(d.adminProfitUsd)} $`}
+                        {d.adminProfitUsd != null && d.adminProfitUah != null && ' · '}
+                        {d.adminProfitUah != null && `${num(d.adminProfitUah) >= 0 ? '+' : ''}${fmtMoney(d.adminProfitUah)} ₴`}
+                      </span>
+                      {(significant(factDeltaUsd(d)) || significant(factDeltaUah(d))) && (
+                        <span
+                          className="text-xs font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700"
+                          title="Розбіжність факт − система. Саме її розбираємо, щоб виправити алгоритм."
+                        >
+                          Δ{' '}
+                          {significant(factDeltaUsd(d)) && `${factDeltaUsd(d)! > 0 ? '+' : ''}${fmtMoney(factDeltaUsd(d))} $`}
+                          {significant(factDeltaUsd(d)) && significant(factDeltaUah(d)) && ' · '}
+                          {significant(factDeltaUah(d)) && `${factDeltaUah(d)! > 0 ? '+' : ''}${fmtMoney(factDeltaUah(d))} ₴`}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-gray-400">не задано</span>
+                  )}
+                  <button onClick={startAdminEdit} className="text-xs text-blue-600 hover:underline">
+                    {hasFact(d) ? 'змінити' : 'ввести'}
+                  </button>
+                </div>
+                {d.adminProfitNote && <div className="text-xs text-gray-400">Як рахували: {d.adminProfitNote}</div>}
+              </>
+            ) : (
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>Фактичний (адмін):</span>
+                  {/* Значок валюти — ПЕРЕД полем: видно, що вводиш, ще до вводу. */}
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-xl font-bold text-gray-700 w-4 text-center">$</span>
+                    <input type="number" step="0.01" placeholder={`сист. ${fmtMoney(d.profitUsd)}`} value={apUsd}
+                      onChange={(e) => setApUsd(e.target.value)}
+                      className="w-32 border border-gray-300 rounded px-2 py-1 text-right text-sm" />
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-xl font-bold text-gray-700 w-4 text-center">₴</span>
+                    <input type="number" step="0.01" placeholder={`сист. ${fmtMoney(d.profit)}`} value={apUah}
+                      onChange={(e) => setApUah(e.target.value)}
+                      className="w-36 border border-gray-300 rounded px-2 py-1 text-right text-sm" />
+                  </span>
+                  <input type="text" placeholder="як рахували (примітка)" value={apNote}
+                    onChange={(e) => setApNote(e.target.value)}
+                    className="w-52 border border-gray-300 rounded px-2 py-1 text-sm" />
+                  <button onClick={saveAdminProfit} disabled={apSaving}
+                    className="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded disabled:opacity-50">
+                    {apSaving ? '…' : 'Зберегти'}
+                  </button>
+                  <button onClick={() => setApEdit(false)} className="text-xs text-gray-400 hover:text-gray-600">
+                    скасувати
+                  </button>
+                </div>
+                <div className="text-xs text-gray-400">
+                  Впишіть скільки реально заробила зміна. Порожнє поле — не задано (дельта в цій
+                  валюті не рахується). У примітці корисно вказати, як саме рахували — це підказка,
+                  де шукати розбіжність.
+                </div>
+              </div>
+            )}
             {d.tillUsd?.total != null && (
               <div title="Каса в доларах: USD/USDT як є, гривня ÷ сер. курс, валюти × $-собівартість.">
                 🧮 Каса в доларах: <span className="font-bold text-blue-700">{fmtMoney(d.tillUsd.total)} $</span>
                 {d.tillUsd.usdSellRate ? <span className="text-gray-400"> (курс {num(d.tillUsd.usdSellRate).toFixed(2)})</span> : null}
               </div>
             )}
-            {/* Кастомний прибуток адміна — довідкове число «як порахував власник». */}
-            {!apEdit ? (
-              <div className="flex items-center gap-2">
-                <span>Прибуток (адмін):</span>
-                {d.adminProfitUsd != null || d.adminProfitUah != null ? (
-                  <span className="font-bold text-purple-700">
-                    {d.adminProfitUsd != null && `${fmtMoney(d.adminProfitUsd)} $`}
-                    {d.adminProfitUsd != null && d.adminProfitUah != null && ' · '}
-                    {d.adminProfitUah != null && `${fmtMoney(d.adminProfitUah)} ₴`}
-                  </span>
-                ) : (
-                  <span className="text-gray-400">не задано</span>
-                )}
-                {d.adminProfitNote && <span className="text-xs text-gray-400">({d.adminProfitNote})</span>}
-                <button onClick={startAdminEdit} className="text-xs text-blue-600 hover:underline">
-                  {d.adminProfitUsd != null || d.adminProfitUah != null ? 'змінити' : 'ввести'}
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <span>Прибуток (адмін):</span>
-                <input type="number" step="0.01" placeholder="$" value={apUsd}
-                  onChange={(e) => setApUsd(e.target.value)}
-                  className="w-24 border border-gray-300 rounded px-2 py-1 text-right text-sm" />
-                <span className="text-gray-400">$</span>
-                <input type="number" step="0.01" placeholder="₴" value={apUah}
-                  onChange={(e) => setApUah(e.target.value)}
-                  className="w-28 border border-gray-300 rounded px-2 py-1 text-right text-sm" />
-                <span className="text-gray-400">₴</span>
-                <input type="text" placeholder="примітка" value={apNote}
-                  onChange={(e) => setApNote(e.target.value)}
-                  className="w-40 border border-gray-300 rounded px-2 py-1 text-sm" />
-                <button onClick={saveAdminProfit} disabled={apSaving}
-                  className="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded disabled:opacity-50">
-                  {apSaving ? '…' : 'Зберегти'}
-                </button>
-                <button onClick={() => setApEdit(false)} className="text-xs text-gray-400 hover:text-gray-600">
-                  скасувати
-                </button>
-              </div>
-            )}
           </div>
         )}
+
+        <SpreadCheck sc={d.spreadCheck} />
+
+        {/* Сер. курс (собівартість), ПРОТИ ЯКОГО рахувався прибуток. Саме це
+            число визначає, скільки зміна «заробила»: прибуток = різниця між
+            курсом операції та цим курсом. Якщо він заведений неточно, прибуток
+            гуляє — тому його видно й можна виправити з перерахунком. */}
+        {(() => {
+          const cb: Record<string, any> = closed ? (d.costBasis || {}) : (d.costBasisLive || {});
+          // Показуємо лише те, від чого прибуток цієї зміни реально залежить:
+          // валюти, якими вона торгувала, плюс гривню (вона ж — база оцінки
+          // каси в доларах). Долари всіх видів (USD/USDW/USDG/USDT) — числовник
+          // 1:1, собівартості не мають; у знімку вони лежать зі службовим 999,
+          // і показувати це як «сер. курс» тільки збиває з пантелику.
+          const curs = Array.from(new Set(['UAH', ...tradeStats.map((t: any) => t.cur)]))
+            .filter((c) => !c.startsWith('USD'))
+            .sort();
+          if (curs.length === 0) return null;
+          const label = (c: string) => (c === 'UAH' ? '₴ за 1 $' : `$ за 1 ${c}`);
+          // Прибуток реалізується на операціях (і маржі USDT). Якщо їх не було,
+          // весь прибуток зміни — це знімки доходів/витрат каси, зафіксовані на
+          // момент запису, і сер. курс на них не впливає взагалі. Пропонувати
+          // тут перерахунок — обіцяти те, чого не станеться.
+          const hasTrading =
+            ops.some((o: any) => !o.cancelled) || usdtOps.some((u: any) => !u.cancelled);
+          return (
+            <div className="text-sm text-gray-600 mt-2 pt-2 border-t">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-medium">Сер. курс, проти якого рахується прибуток:</span>
+                {!cbEdit && (
+                  <>
+                    {curs.map((c) => (
+                      <span key={c} className="whitespace-nowrap">
+                        <span className="text-gray-400">{c}</span>{' '}
+                        <span className="font-bold text-blue-700">
+                          {cb[c] != null ? Number(cb[c]).toFixed(4) : '—'}
+                        </span>
+                      </span>
+                    ))}
+                    <button
+                      onClick={() => startBasisEdit(curs, cb)}
+                      className="text-xs text-blue-600 hover:underline"
+                    >
+                      змінити{hasTrading ? ' й перерахувати' : ''}
+                    </button>
+                  </>
+                )}
+              </div>
+              {/* Кнопку лишаємо завжди: навіть без операцій сер. курс задає оцінку
+                  «Каса в доларах». Але обіцяти зміну прибутку тут не можна. */}
+              {!cbEdit && !hasTrading && (
+                <div className="text-xs text-gray-400 mt-0.5">
+                  Операцій не було: прибуток зміни склався лише з доходів/витрат каси — вони записані
+                  фіксованою сумою на момент запису. Сер. курс його не змінить, він вплине тільки на
+                  оцінку «Каса в доларах».
+                </div>
+              )}
+              {cbEdit && (
+                <div className="space-y-2 mt-1">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {curs.map((c) => (
+                      <span key={c} className="flex items-center gap-1.5">
+                        <span className="text-xl font-bold text-gray-700">{c === 'UAH' ? '₴' : c}</span>
+                        <input
+                          type="number"
+                          step="0.0001"
+                          value={cbVals[c] ?? ''}
+                          onChange={(e) => setCbVals((p) => ({ ...p, [c]: e.target.value }))}
+                          className="w-28 border border-gray-300 rounded px-2 py-1 text-right text-sm"
+                        />
+                        <span className="text-xs text-gray-400">{label(c)}</span>
+                      </span>
+                    ))}
+                    <button
+                      onClick={saveBasis}
+                      disabled={cbSaving}
+                      className="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded disabled:opacity-50"
+                    >
+                      {cbSaving ? '…' : 'Перерахувати прибуток'}
+                    </button>
+                    <button onClick={() => setCbEdit(false)} className="text-xs text-gray-400 hover:text-gray-600">
+                      скасувати
+                    </button>
+                  </div>
+                  <div className="text-xs text-gray-400">
+                    {!closed
+                      ? 'Зміна відкрита — це собівартість КАСИ: правка вплине й на подальші операції цієї зміни.'
+                      : hasTrading
+                        ? 'Правка стосується лише цієї зміни: перерахуються її прибуток, розбивка по валютах, каса в доларах і прибуток кожної операції. Собівартість каси (база сьогоднішньої роботи) не зміниться.'
+                        : 'Операцій у зміні не було, тож прибуток не зміниться — перерахується лише оцінка «Каса в доларах».'}
+                  </div>
+                  {closed && (
+                    <div className="text-xs text-amber-600">
+                      ⚠️ Перерахунок застосовує ПОТОЧНУ модель прибутку. У змін, закритих до
+                      31.07.2026 (коли USDW/USDG стали числовником 1:1), число може зрушити навіть
+                      без правки курсу — це переоцінка за новою моделлю, а не ваша правка.
+                      Дивіться рядок «було → стало».
+                    </div>
+                  )}
+                </div>
+              )}
+              {cbResult && (
+                Math.abs(num(cbResult.after.profit) - num(cbResult.before.profit)) < 0.01 &&
+                Math.abs(num(cbResult.after.profitUsd) - num(cbResult.before.profitUsd)) < 0.01 ? (
+                  // Мовчазний «нічого не сталося» читається як поломка — кажемо прямо.
+                  <div className="text-xs text-gray-400 mt-1">
+                    Перераховано — прибуток не змінився: {fmtMoney(cbResult.after.profitUsd)} $ (
+                    {fmt(cbResult.after.profit)} ₴).
+                  </div>
+                ) : (
+                  <div className="text-xs mt-1">
+                    <span className="text-gray-400">Перераховано: </span>
+                    <span className="text-gray-500">
+                      було {fmtMoney(cbResult.before.profitUsd)} $ ({fmt(cbResult.before.profit)} ₴)
+                    </span>
+                    <span className="text-gray-400"> → </span>
+                    <span className="font-semibold text-blue-700">
+                      стало {fmtMoney(cbResult.after.profitUsd)} $ ({fmt(cbResult.after.profit)} ₴)
+                    </span>
+                  </div>
+                )
+              )}
+            </div>
+          );
+        })()}
       </Section>
 
       {/* Оборот по валютах */}
@@ -660,22 +1016,51 @@ function ShiftDetail({ shiftId }: { shiftId: number }) {
                   <tr className="text-xs text-gray-400 border-b">
                     <th className="text-left pb-1">Час</th><th className="text-left pb-1">Тип</th>
                     <th className="text-left pb-1">Джерело</th><th className="text-right pb-1">Сума</th>
+                    <th className="pb-1"></th>
                   </tr>
                 </thead>
                 <tbody>
                   {[...moves].reverse().map((m) => {
                     const isIn = m.direction === 'IN';
+                    // Дохід/витрата руху готівки входять у прибуток зміни — показуємо
+                    // це поруч із сумою, щоб рядок не читався як нейтральний рух.
+                    const flowCat = m.incomeCategory ?? m.expenseCategory;
                     return (
-                      <tr key={m.id} className="border-b last:border-0">
+                      <tr key={m.id} className={`border-b last:border-0 ${m.cancelled ? 'opacity-40 line-through' : ''}`}>
                         <td className="py-1 text-gray-400 text-xs">{format(new Date(m.createdAt), 'HH:mm')}</td>
                         <td className="py-1">
                           <span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${isIn ? 'bg-green-100 text-green-700' : 'bg-purple-100 text-purple-700'}`}>
                             {isIn ? 'Підкр.' : 'Інкас.'}
                           </span>
                         </td>
-                        <td className="py-1 text-gray-500 text-xs">{[m.source, m.note].filter(Boolean).join(' · ') || '—'}</td>
+                        <td className="py-1 text-gray-500 text-xs">
+                          {[m.source, m.note].filter(Boolean).join(' · ') || '—'}
+                          {flowCat && (
+                            <span
+                              className={`ml-1 text-[11px] font-semibold ${m.incomeCategory ? 'text-green-700' : 'text-red-600'}`}
+                              title="Входить у прибуток зміни"
+                            >
+                              {m.incomeCategory ? '+' : '−'}прибуток · {flowCat}
+                            </span>
+                          )}
+                          {m.cancelled && <span className="ml-1 text-[11px] text-gray-400">скасовано</span>}
+                        </td>
                         <td className={`py-1 text-right font-medium ${isIn ? 'text-green-600' : 'text-purple-600'}`}>
                           {isIn ? '+' : '−'}{fmt(m.amount)} <span className="text-gray-400 text-xs">{m.currency}</span>
+                        </td>
+                        <td className="py-1 text-right">
+                          {/* Сторно помилкового документа — лише поки зміна відкрита:
+                              у закритої підсумки вже збережені й не перераховуються. */}
+                          {!closed && !m.cancelled && (
+                            <button
+                              onClick={() => stornoMove(m)}
+                              disabled={stornoId === m.id}
+                              title="Сторно — скасувати помилковий запис"
+                              className="text-gray-400 hover:text-red-600 px-1 disabled:opacity-40"
+                            >
+                              {stornoId === m.id ? '…' : '✕'}
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -850,10 +1235,28 @@ export default function ShiftsAdmin() {
                       <div className="text-xs font-medium text-gray-400">
                         {num(s.profit) >= 0 ? '+' : ''}{fmt(s.profit)} ₴
                       </div>
+                      {/* Δ факт−система: видно одразу по списку, які зміни «не сходяться». */}
+                      {hasFact(s) && (significant(factDeltaUsd(s)) || significant(factDeltaUah(s))) && (
+                        <div
+                          className="text-xs font-semibold text-amber-700"
+                          title={`Факт (адмін) розходиться з системним. ${s.adminProfitNote ?? ''}`}
+                        >
+                          Δ {significant(factDeltaUsd(s))
+                            ? `${factDeltaUsd(s)! > 0 ? '+' : ''}${fmtMoney(factDeltaUsd(s))} $`
+                            : `${factDeltaUah(s)! > 0 ? '+' : ''}${fmtMoney(factDeltaUah(s))} ₴`}
+                        </div>
+                      )}
                     </span>
                   )}
                 </button>
-                {open && <ShiftDetail shiftId={s.id} />}
+                {open && (
+                  <ShiftDetail
+                    shiftId={s.id}
+                    onProfitSaved={(patch) =>
+                      setShifts((prev) => prev.map((x) => (x.id === s.id ? { ...x, ...patch } : x)))
+                    }
+                  />
+                )}
               </div>
             );
           })}

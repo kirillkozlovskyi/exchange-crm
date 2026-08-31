@@ -43,6 +43,8 @@ type MovementRow = CashMovementRow & {
   createdAt?: string;
   // Кешбек/Витрата: категорія + знімок впливу на прибуток зміни (₴/$, від'ємні).
   expenseCategory?: string | null;
+  // Дохід за послугу (перевірка валюти) — те саме дзеркально, знімок додатний.
+  incomeCategory?: string | null;
   profit?: number | string | null;
   profitUsd?: number | string | null;
 };
@@ -121,13 +123,16 @@ export default function CloseShiftForm({
   const usdtMargin = useMemo(() => usdtProfit(usdtOperations), [usdtOperations]);
   const usdtMarginUsd = useMemo(() => usdtProfitUsd(usdtOperations), [usdtOperations]);
 
-  // Кешбек/Витрата: готівка йде без зустрічного надходження — збиток зміни
-  // (знімок ₴/$ збережено на CashMovement при створенні), групований по категорії.
+  // Кешбек/Витрата (−) і дохід за послугу (+): готівка йде/приходить без
+  // зустрічного плеча — прямий вплив на прибуток зміни (знімок ₴/$ збережено
+  // на CashMovement при створенні), групований по категорії. Сторновані —
+  // повз: документа фактично немає.
   const expenseByCategory = useMemo(() => {
     const map: Record<string, { uah: number; usd: number }> = {};
     for (const m of cashMovements) {
-      if (!m.expenseCategory) continue;
-      const e = (map[m.expenseCategory] ??= { uah: 0, usd: 0 });
+      const cat = m.expenseCategory ?? m.incomeCategory;
+      if (!cat || m.cancelled) continue;
+      const e = (map[cat] ??= { uah: 0, usd: 0 });
       e.uah += Number(m.profit ?? 0);
       e.usd += Number(m.profitUsd ?? 0);
     }
