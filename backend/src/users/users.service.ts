@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import * as bcrypt from 'bcryptjs';
 
@@ -6,8 +7,10 @@ import * as bcrypt from 'bcryptjs';
 export class UsersService {
   constructor(private prisma: PrismaService) {}
 
-  async findAll() {
+  // Архів = active:false (вхід заблоковано в AuthService і JwtStrategy).
+  async findAll(archived = false) {
     return this.prisma.user.findMany({
+      where: { active: !archived },
       select: { id: true, name: true, login: true, role: true, active: true, exchangePointId: true, exchangePoint: true },
       orderBy: { name: 'asc' },
     });
@@ -24,7 +27,7 @@ export class UsersService {
 
   async create(dto: { name: string; login: string; password: string; role: string; exchangePointId?: number }) {
     const exists = await this.prisma.user.findUnique({ where: { login: dto.login } });
-    if (exists) throw new ConflictException('Логін вже зайнятий');
+    if (exists) throw new ConflictException(exists.active ? 'Логін вже зайнятий' : 'Логін вже зайнятий користувачем з архіву');
     const passwordHash = await bcrypt.hash(dto.password, 10);
     return this.prisma.user.create({
       // Новий користувач змінює виданий пароль при першому вході.
@@ -50,7 +53,27 @@ export class UsersService {
     });
   }
 
-  async remove(id: number) {
-    return this.prisma.user.delete({ where: { id } });
+  async remove(id: number, currentUserId: number) {
+    // Інакше адмін сам себе викидає з системи (і може лишитись без жодного адміна).
+    if (id === currentUserId) throw new BadRequestException('Не можна видалити власний обліковий запис');
+    const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true } });
+    if (!user) throw new NotFoundException('Користувача не знайдено');
+    try {
+      // Сповіщення — лише особиста скринька юзера, зносимо разом із ним.
+      // Решта зв'язків (зміни, операції, курси, передачі…) — фінансова історія:
+      // FK без каскаду свідомо не дає її осиротити.
+      await this.prisma.$transaction([
+        this.prisma.notification.deleteMany({ where: { userId: id } }),
+        this.prisma.user.delete({ where: { id } }),
+      ]);
+    } catch (e) {
+      // Є робоча історія → не видаляємо (зламали б звіти), а переносимо в архів.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
+        await this.prisma.user.update({ where: { id }, data: { active: false } });
+        return { id, archived: true };
+      }
+      throw e;
+    }
+    return { id, archived: false };
   }
 }

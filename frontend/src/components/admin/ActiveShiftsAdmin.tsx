@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../../api/axios';
 import { format, differenceInMinutes } from 'date-fns';
+import AdminCloseShift from './AdminCloseShift';
 
 function duration(openedAt: string) {
   const mins = differenceInMinutes(new Date(), new Date(openedAt));
@@ -12,6 +13,7 @@ function duration(openedAt: string) {
 export default function ActiveShiftsAdmin() {
   const [shifts, setShifts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [closingId, setClosingId] = useState<number | null>(null);
 
   const load = () =>
     api.get('/shifts/active')
@@ -36,6 +38,13 @@ export default function ActiveShiftsAdmin() {
 
   return (
     <div className="space-y-4">
+      {closingId != null && (
+        <AdminCloseShift
+          shiftId={closingId}
+          onCancel={() => setClosingId(null)}
+          onDone={() => { setClosingId(null); load(); }}
+        />
+      )}
       <div className="flex items-center justify-between">
         <h3 className="font-semibold text-gray-700">
           Активні зміни
@@ -82,6 +91,10 @@ export default function ActiveShiftsAdmin() {
                     <div className="text-xs text-gray-400">Зміна</div>
                     <div className="text-xs font-mono text-gray-500">{s.number}</div>
                   </div>
+                  <button onClick={() => setClosingId(s.id)}
+                    className="flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-red-50 text-red-700 border border-red-200 hover:bg-red-100">
+                    Закрити зміну
+                  </button>
                 </div>
               ))}
             </div>

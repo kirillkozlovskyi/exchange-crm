@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import PasswordInput from '../components/PasswordInput';
 
 export default function ProfilePage() {
   const { user } = useAuth();
@@ -139,9 +140,9 @@ function PasswordCard() {
       <h2 className="text-xl font-bold text-gray-800 mb-1">Зміна пароля</h2>
       <p className="text-sm text-gray-400 mb-6">Оновіть пароль облікового запису</p>
       <div className="space-y-3">
-        <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} placeholder="Поточний пароль" className={inputCls} />
-        <input type="password" value={next} onChange={(e) => setNext(e.target.value)} placeholder="Новий пароль (мін. 8 символів)" className={inputCls} />
-        <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Повторіть новий пароль" className={inputCls} />
+        <PasswordInput value={current} onChange={(e) => setCurrent(e.target.value)} placeholder="Поточний пароль" className={inputCls} />
+        <PasswordInput value={next} onChange={(e) => setNext(e.target.value)} placeholder="Новий пароль (мін. 8 символів)" className={inputCls} />
+        <PasswordInput value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Повторіть новий пароль" className={inputCls} />
       </div>
       {error && <p className="text-red-500 text-sm mt-3">{error}</p>}
       {ok && <p className="text-green-600 text-sm mt-3">✓ Пароль змінено</p>}

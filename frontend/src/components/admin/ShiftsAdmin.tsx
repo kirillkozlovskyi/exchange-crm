@@ -6,6 +6,7 @@ import { applyCashMovements } from '../../lib/cash-movements';
 import { netTransfers } from '../../lib/transfers';
 import { usdtCashDelta } from '../../lib/usdt';
 import { printReceipt } from '../cashier/OperationsList';
+import AdminCloseShift from './AdminCloseShift';
 import { usdtProfit, usdtProfitUsd } from '../../lib/usdt';
 import { fmtMoney, fmtNum as fmt, fmtRate } from '../../lib/format';
 
@@ -148,8 +149,9 @@ function Section({ title, count, actions, children }: { title: string; count?: n
 // Експортується, бо той самий блок відкривається і з «Фінанси → По змінах»:
 // власниці потрібні деталі зміни (оборот по валютах, операції, рух готівки)
 // там, де вона дивиться підсумки, а не лише у вкладці «Зміни».
-export function ShiftDetail({ shiftId, onProfitSaved }: { shiftId: number; onProfitSaved?: (patch: any) => void }) {
+export function ShiftDetail({ shiftId, onProfitSaved, onShiftClosed }: { shiftId: number; onProfitSaved?: (patch: any) => void; onShiftClosed?: () => void }) {
   const [d, setD] = useState<any>(null);
+  const [closing, setClosing] = useState(false);
   const [orgName, setOrgName] = useState('');
   // Фільтри таблиці операцій зміни.
   const [fType, setFType] = useState<'all' | 'BUY' | 'SELL'>('all');
@@ -596,7 +598,20 @@ export function ShiftDetail({ shiftId, onProfitSaved }: { shiftId: number; onPro
 
   return (
     <div className="bg-gray-50 border-t border-gray-200 p-3 space-y-3">
+      {closing && (
+        <AdminCloseShift
+          shiftId={shiftId}
+          onCancel={() => setClosing(false)}
+          onDone={() => { setClosing(false); reload(); onShiftClosed?.(); }}
+        />
+      )}
       <div className="flex items-center justify-end gap-2">
+        {d.status === 'OPEN' && (
+          <button onClick={() => setClosing(true)}
+            className="mr-auto px-3 py-1.5 rounded-lg font-medium text-sm bg-red-600 text-white hover:bg-red-700">
+            Закрити зміну
+          </button>
+        )}
         <span className="text-xs text-gray-400">Звіт зміни:</span>
         <select
           value={reportKind}
@@ -1178,10 +1193,14 @@ export default function ShiftsAdmin() {
     api.get('/exchange-points').then(({ data }) => setPoints(data)).catch(() => {});
   }, []);
 
+  const loadShifts = () => {
+    const q = pointId ? `?pointId=${pointId}` : '';
+    return api.get(`/shifts/list${q}`).then(({ data }) => setShifts(data));
+  };
+
   useEffect(() => {
     setLoading(true);
-    const q = pointId ? `?pointId=${pointId}` : '';
-    api.get(`/shifts/list${q}`).then(({ data }) => setShifts(data)).finally(() => setLoading(false));
+    loadShifts().finally(() => setLoading(false));
   }, [pointId]);
 
   return (
@@ -1255,6 +1274,7 @@ export default function ShiftsAdmin() {
                     onProfitSaved={(patch) =>
                       setShifts((prev) => prev.map((x) => (x.id === s.id ? { ...x, ...patch } : x)))
                     }
+                    onShiftClosed={loadShifts}
                   />
                 )}
               </div>
