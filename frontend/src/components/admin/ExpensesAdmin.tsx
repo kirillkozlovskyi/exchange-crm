@@ -13,6 +13,8 @@ export default function ExpensesAdmin() {
 
   // Форма нової витрати.
   const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState('UAH');
+  const [currencies, setCurrencies] = useState<string[]>(['UAH']);
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [note, setNote] = useState('');
   const [pointId, setPointId] = useState('');
@@ -22,6 +24,9 @@ export default function ExpensesAdmin() {
 
   useEffect(() => {
     api.get('/exchange-points').then(({ data }) => setPoints(data)).catch(() => {});
+    api.get('/currencies')
+      .then(({ data }) => setCurrencies(['UAH', ...data.filter((c: any) => c.active && c.code !== 'UAH').map((c: any) => c.code)]))
+      .catch(() => {});
   }, []);
 
   const load = () => {
@@ -38,7 +43,7 @@ export default function ExpensesAdmin() {
     setSaving(true);
     try {
       await api.post('/expenses', {
-        amount: Number(amount), category, note: note.trim() || undefined,
+        amount: Number(amount), currency, category, note: note.trim() || undefined,
         exchangePointId: Number(pointId), date,
       });
       setAmount(''); setNote('');
@@ -62,11 +67,13 @@ export default function ExpensesAdmin() {
   const exportCsv = () => {
     // Сторновані вивантажуємо теж, але з поміткою й без суми — інакше файл і
     // журнал розходяться, а «куди дівся рядок» починається спочатку.
-    const head = ['Дата', 'Категорія', 'Точка', 'Примітка', 'Сума ₴', 'Статус'];
+    const head = ['Дата', 'Категорія', 'Точка', 'Примітка', 'Сума ₴', 'Сума у валюті', 'Валюта', 'Статус'];
     const rows = items.map((e) => [
       format(new Date(e.date), 'dd.MM.yyyy'), e.category,
       e.exchangePoint?.name ?? '', e.note ?? '',
       e.cancelled ? '0.00' : Number(e.amount).toFixed(2),
+      e.currencyAmount != null ? Number(e.currencyAmount).toFixed(2) : '',
+      e.currency ?? 'UAH',
       e.cancelled ? `сторно${e.cancelNote ? ' · ' + e.cancelNote : ''}` : '',
     ]);
     const csv = '﻿' + [head, ...rows]
@@ -86,7 +93,13 @@ export default function ExpensesAdmin() {
       <div className="bg-white rounded-xl shadow p-4">
         <h3 className="font-semibold text-lg mb-3">Додати витрату</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-2">
-          <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Сума ₴" className={inputCls} />
+          <div className="flex gap-2">
+            <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)}
+              placeholder={currency === 'UAH' ? 'Сума ₴' : `Сума ${currency}`} className={`${inputCls} min-w-0 flex-1`} />
+            <select value={currency} onChange={(e) => setCurrency(e.target.value)} className={inputCls} title="Валюта витрати">
+              {currencies.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
           <select value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
             {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
@@ -101,6 +114,9 @@ export default function ExpensesAdmin() {
             {saving ? '…' : '+ Додати'}
           </button>
         </div>
+        {currency !== 'UAH' && (
+          <p className="text-xs text-gray-500 mt-2">У Фінанси піде ₴-еквівалент за поточним курсом продажу {currency} точки.</p>
+        )}
         {error && <p className="text-red-500 text-sm mt-2">{error}</p>}
       </div>
 
@@ -154,7 +170,14 @@ export default function ExpensesAdmin() {
                       )}
                     </td>
                     <td className={`py-2 pr-4 text-right font-medium ${e.cancelled ? 'text-gray-400 line-through' : 'text-red-600'}`}>
-                      −{fmt(e.amount)} ₴
+                      {e.currencyAmount != null ? (
+                        <>
+                          −{fmt(e.currencyAmount)} {e.currency}
+                          <div className="text-[11px] font-normal text-gray-400 no-underline">≈ {fmt(e.amount)} ₴</div>
+                        </>
+                      ) : (
+                        <>−{fmt(e.amount)} ₴</>
+                      )}
                     </td>
                     <td className="py-2 text-right">
                       {!e.cancelled && (

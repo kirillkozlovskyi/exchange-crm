@@ -366,7 +366,11 @@ model Transfer {
 
 model Expense {
   id              Int           @id @default(autoincrement())
+  // ₴-еквівалент — саме він віднімається у Фінансах.
   amount          Decimal       @db.Decimal(15, 2)
+  // Оригінал витрати у валюті (для UAH currencyAmount = NULL, amount і є сумою).
+  currency        String        @default("UAH")
+  currencyAmount  Decimal?      @db.Decimal(15, 2)
   category        String
   note            String?
   date            DateTime      @default(now())

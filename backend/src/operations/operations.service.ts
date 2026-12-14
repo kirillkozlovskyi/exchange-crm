@@ -186,6 +186,8 @@ export class OperationsService {
           dto.amount,
           dto.currency,
           totalUah,
+          dto.rate,
+          payCur,
         );
         await this.notifications?.notifyAdmins(
           `Велика операція: ${type === 'BUY' ? 'купівля' : type === 'SELL' ? 'продаж' : 'обмін'} ` +

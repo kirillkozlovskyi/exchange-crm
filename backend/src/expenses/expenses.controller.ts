@@ -22,7 +22,7 @@ export class ExpensesController {
   // Створювати витрату може адмін завжди; касир — лише якщо адмін дозволив.
   @Post()
   async create(
-    @Body() dto: { amount: number; category: string; note?: string; exchangePointId: number; date?: string },
+    @Body() dto: { amount: number; currency?: string; category: string; note?: string; exchangePointId: number; date?: string },
     @CurrentUser() user: any,
   ) {
     if (user.role !== 'ADMIN' && !(await this.settings.getCashierCanExpenses())) {

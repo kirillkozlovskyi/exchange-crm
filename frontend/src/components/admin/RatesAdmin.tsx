@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import api from '../../api/axios';
+import { format } from 'date-fns';
 import { WORLD_CURRENCIES } from '../../data/currencyMeta';
+import NbuHistory from './NbuHistory';
 import { useCurrencyOrder } from '../../hooks/useCurrencyOrder';
 
 type Currency = { code: string; name: string; active: boolean };
@@ -19,6 +21,8 @@ export default function RatesAdmin() {
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [points, setPoints] = useState<any[]>([]);
   const [rates, setRates] = useState<any[]>([]);
+  // Підсторінка «Історія курсів НБУ» (замість списку курсів, кнопка «← Назад»).
+  const [nbuHistory, setNbuHistory] = useState(false);
   const [pointCurrencies, setPointCurrencies] = useState<Record<number, Set<string>>>({});
   const [editing, setEditing] = useState<EditMap>({});
   const [saving, setSaving] = useState<string | null>(null);
@@ -135,6 +139,8 @@ export default function RatesAdmin() {
     }
   };
 
+  if (nbuHistory) return <NbuHistory onBack={() => setNbuHistory(false)} />;
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
@@ -147,17 +153,25 @@ export default function RatesAdmin() {
           {nbuLoading ? '…' : '🔄 Оновити курси НБУ'}
         </button>
         {nbuDate && <span className="text-xs text-gray-400">НБУ на {nbuDate}</span>}
+        <button onClick={() => setNbuHistory(true)}
+          className="ml-auto text-sm px-4 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">
+          📈 Історія курсів НБУ
+        </button>
       </div>
       {points.map((point) => {
         const ptCodes = pointCurrencies[point.id] ?? new Set<string>();
         // Apply global drag order, filtered to this point's active currencies
         const pointSorted = sortedActive.filter((c) => ptCodes.has(c.code));
+        // Остання правка курсу адміном по точці (кожна правка — новий рядок, createdAt).
+        const pointTimes = rates.filter((r) => r.exchangePointId === point.id).map((r) => new Date(r.createdAt).getTime());
+        const lastChange = pointTimes.length ? format(new Date(Math.max(...pointTimes)), 'dd.MM.yyyy HH:mm') : null;
 
         return (
           <div key={point.id} className="bg-white rounded-xl shadow p-4">
             <div className="flex items-center gap-2 mb-3">
               <h3 className="font-semibold text-gray-800">{point.name}</h3>
               <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded font-mono">{point.code}</span>
+              {lastChange && <span className="text-xs text-gray-400">курс змінено {lastChange}</span>}
               <button
                 onClick={() => publish(point.id)}
                 disabled={publishing === point.id}

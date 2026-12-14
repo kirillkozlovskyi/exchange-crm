@@ -181,11 +181,17 @@ export class TelegramService {
     amount: number,
     currency: string,
     totalUah: number,
+    // Курс, за яким проведено операцію: 1 currency = rate payCurrency
+    // (для звичайної купівлі/продажу payCurrency = UAH, для крос — інша валюта).
+    rate: number,
+    payCurrency = 'UAH',
   ) {
-    const kind = type === 'BUY' ? 'Купівля' : 'Продаж';
+    const kind = type === 'BUY' ? 'Купівля' : type === 'SELL' ? 'Продаж' : 'Обмін';
+    const rateStr = String(Number(rate.toFixed(4)));
     await this.send(
       `💵 <b>Велика операція</b>\n📍 ${pointName}\n👤 ${cashierName}\n` +
-        `${kind} <b>${amount.toFixed(2)} ${currency}</b> ≈ ${totalUah.toFixed(2)} ₴`,
+        `${kind} <b>${amount.toFixed(2)} ${currency}</b> ≈ ${totalUah.toFixed(2)} ₴\n` +
+        `Курс: 1 ${currency} = ${rateStr} ${payCurrency}`,
     );
   }
 }

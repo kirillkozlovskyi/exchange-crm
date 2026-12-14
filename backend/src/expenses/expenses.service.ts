@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { valueCash } from '../common/cash-value.util';
 
 // Витрати точки (оренда, зарплати, комунальні тощо). Віднімаються від валового
 // прибутку у Фінансах, щоб бачити чистий результат.
@@ -26,20 +27,36 @@ export class ExpensesService {
         ...(params.pointId ? { exchangePointId: params.pointId } : {}),
         ...(dateRange ? { date: dateRange } : {}),
       },
-      orderBy: { date: 'desc' },
+      // За часом ЗАПИСУ (новіші зверху): id зростає з кожним записом, а date —
+      // дата витрати (можна заднім числом, у ручних — завжди 12:00).
+      orderBy: { id: 'desc' },
       take: dateRange ? undefined : 500,
       include: { exchangePoint: { select: { name: true } } },
     });
   }
 
-  async create(dto: { amount: number; category: string; note?: string; exchangePointId: number; date?: string }) {
+  async create(dto: { amount: number; currency?: string; category: string; note?: string; exchangePointId: number; date?: string }) {
     const amount = Number(dto.amount);
     if (!(amount > 0)) throw new BadRequestException('Сума витрати має бути більшою за 0');
     if (!dto.category?.trim()) throw new BadRequestException('Вкажіть категорію витрати');
     if (!dto.exchangePointId) throw new BadRequestException('Вкажіть точку');
+    // Витрата у валюті: Фінанси віднімають ₴-еквівалент за ПОТОЧНИМ курсом
+    // продажу точки (навіть для заднього числа — історичних курсів тут не беремо).
+    const currency = dto.currency?.trim() || 'UAH';
+    let uah = amount;
+    if (currency !== 'UAH') {
+      const rates = await this.prisma.rate.findMany({
+        where: { exchangePointId: dto.exchangePointId, status: 'ACTIVE' },
+      });
+      const v = valueCash(currency, amount, rates);
+      if (!v) throw new BadRequestException(`Немає курсу продажу для оцінки ${currency} — задайте курс точки`);
+      uah = Math.round(v.uah * 100) / 100;
+    }
     return this.prisma.expense.create({
       data: {
-        amount,
+        amount: uah,
+        currency,
+        currencyAmount: currency === 'UAH' ? null : amount,
         category: dto.category.trim(),
         note: dto.note?.trim() || null,
         exchangePointId: dto.exchangePointId,

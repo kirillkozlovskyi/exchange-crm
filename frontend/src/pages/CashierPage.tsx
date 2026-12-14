@@ -843,7 +843,16 @@ export default function CashierPage() {
               {/* Курси валют */}
               <div className="bg-white px-3 py-2 w-full sm:w-1/2">
                 <div className="flex items-center text-xs font-semibold uppercase tracking-wider mb-1">
-                  <span className="flex-1 text-gray-900">Курси валют</span>
+                  <span className="flex-1 text-gray-900">
+                    Курси валют
+                    {/* Остання правка курсу адміном: кожна правка — новий рядок (createdAt);
+                        автопідтягування НБУ оновлює на місці й сюди не потрапляє. */}
+                    {rates.length > 0 && (
+                      <span className="ml-2 normal-case tracking-normal font-normal text-gray-400">
+                        змінено {format(new Date(Math.max(...rates.map((r: any) => new Date(r.createdAt).getTime()))), 'dd.MM.yyyy HH:mm')}
+                      </span>
+                    )}
+                  </span>
                   <span className="w-20 text-right text-green-600">Купівля</span>
                   <span className="w-20 text-right text-red-500">Продаж</span>
                 </div>
@@ -1207,11 +1216,6 @@ function CashMovementModal({
     ...(adjustEnabled ? [ADJUST_SOURCE] : []),
   ];
 
-  // Кешбек, витрата й дохід обліковуються лише в гривні — примусово перемикаємо валюту.
-  useEffect(() => {
-    if (isExpenseFlow && currency !== 'UAH' && currencies.includes('UAH')) setCurrency('UAH');
-  }, [isExpenseFlow, currency, currencies]);
-
   useEffect(() => {
     api.get('/settings/balance-edit')
       .then(({ data }) => setAdjustEnabled(!!data.enabled))
@@ -1311,7 +1315,6 @@ function CashMovementModal({
               <select
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value)}
-                disabled={isExpenseFlow}
                 className={`w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 ${ui.ring} disabled:bg-gray-100 disabled:text-gray-400`}
               >
                 {currencies.map((c) => (

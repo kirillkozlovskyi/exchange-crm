@@ -6,6 +6,7 @@ import { nextDocNumber } from '../common/number-seq.util';
 import { CashBankService } from '../cash-bank/cash-bank.service';
 import { SettingsService } from '../settings/settings.service';
 import { ProfitService } from '../profit/profit.service';
+import { valueCash } from '../common/cash-value.util';
 
 type Direction = 'IN' | 'OUT';
 
@@ -64,18 +65,14 @@ export class CashMovementsService {
     if (expenseCategory) {
       if (direction !== 'OUT')
         throw new BadRequestException('Витрата з каси можлива лише разом з інкасацією (OUT)');
-      if (dto.currency !== 'UAH')
-        throw new BadRequestException('Витрата обліковується лише в гривні');
     }
 
-    // Дохід — дзеркало витрати: лише підкріплення (IN) і лише гривня (як і
-    // витрата, щоб знімок прибутку не залежав від курсу чужої валюти).
+    // Дохід — дзеркало витрати: лише підкріплення (IN). Валюта — будь-яка з каси:
+    // це фізична готівка, що прийшла/пішла; у ₴/$ оцінюємо через valueCash.
     const incomeCategory = dto.incomeCategory?.trim();
     if (incomeCategory) {
       if (direction !== 'IN')
         throw new BadRequestException('Дохід можливий лише разом з підкріпленням (IN)');
-      if (dto.currency !== 'UAH')
-        throw new BadRequestException('Дохід обліковується лише в гривні');
     }
 
     const shift = await this.prisma.shift.findUnique({
@@ -129,17 +126,20 @@ export class CashMovementsService {
       // Кешбек/Витрата: готівка йде БЕЗ зустрічного надходження — реальний
       // збиток зміни. Дохід (перевірка валюти) — те саме дзеркально: готівка
       // приходить без зустрічної видачі, тож уся сума є прибутком.
-      // ₴ = ±amount; $ — за поточним курсом продажу USD точки.
+      // Оцінка в ₴/$ — valueCash (поточні курси продажу точки; гривня як є).
       let profit: number | null = null;
       let profitUsd: number | null = null;
+      let valueUah = amount;
       if (expenseCategory || incomeCategory) {
-        const usdRate = await tx.rate.findFirst({
-          where: { exchangePointId: shift.cashDesk.exchangePointId, currency: 'USD', status: 'ACTIVE' },
+        const rates = await tx.rate.findMany({
+          where: { exchangePointId: shift.cashDesk.exchangePointId, status: 'ACTIVE' },
         });
-        const sell = usdRate ? Number(usdRate.sell) : 0;
-        const signed = incomeCategory ? amount : -amount;
-        profit = signed;
-        profitUsd = sell > 0 ? signed / sell : 0;
+        const v = valueCash(dto.currency, amount, rates);
+        if (!v) throw new BadRequestException(`Немає курсу продажу для оцінки ${dto.currency} — задайте курс точки`);
+        const sign = incomeCategory ? 1 : -1;
+        valueUah = v.uah;
+        profit = sign * v.uah;
+        profitUsd = sign * v.usd;
       }
 
       // Витрату створюємо ПЕРЕД рухом, щоб зберегти її id у русі: сторно має
@@ -147,7 +147,10 @@ export class CashMovementsService {
       const expense = expenseCategory
         ? await tx.expense.create({
             data: {
-              amount,
+              // Фінанси віднімають ₴; оригінал у валюті — поруч.
+              amount: Math.round(valueUah * 100) / 100,
+              currency: dto.currency,
+              currencyAmount: dto.currency === 'UAH' ? null : amount,
               category: expenseCategory,
               note: dto.note?.trim() || null,
               exchangePointId: shift.cashDesk.exchangePointId,

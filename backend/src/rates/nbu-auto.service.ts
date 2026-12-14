@@ -59,6 +59,32 @@ export class NbuAutoService implements OnModuleInit {
     return ref ? ref.rates : null;
   }
 
+  /**
+   * Історія офіційного курсу НБУ однієї валюти за період (дати YYYY-MM-DD),
+   * новіші зверху. Не зберігаємо в себе — НБУ сам тримає всю історію.
+   * Через бекенд, бо цей ендпоінт НБУ не віддає CORS-заголовків.
+   * null — НБУ недоступний.
+   */
+  async getHistory(valcode: string, start: string, end: string): Promise<{ date: string; rate: number }[] | null> {
+    const ymd = (d: string) => d.replace(/-/g, '');
+    const url =
+      `https://bank.gov.ua/NBU_Exchange/exchange_site?start=${ymd(start)}&end=${ymd(end)}` +
+      `&valcode=${encodeURIComponent(valcode.toLowerCase())}&sort=exchangedate&order=desc&json`;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const list = (await res.json()) as { exchangedate: string; rate_per_unit?: number; rate: number; units?: number }[];
+      return list.map((r) => {
+        const [dd, mm, yyyy] = r.exchangedate.split('.');
+        // rate — за `units` одиниць (напр. 10 JPY); rate_per_unit — за одну.
+        const rate = r.rate_per_unit ?? r.rate / (r.units || 1);
+        return { date: `${yyyy}-${mm}-${dd}`, rate: Number(rate) };
+      });
+    } catch {
+      return null;
+    }
+  }
+
   /** Довідкові курси НБУ для відображення в адмінці: { дата, {код: курс} }. */
   async getReference(): Promise<{ date: string; rates: Record<string, number> } | null> {
     try {
