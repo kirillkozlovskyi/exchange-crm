@@ -195,9 +195,10 @@ export default function OperationForm({
     const rcv = parseFloat(rcvAmt) || 0;
 
     // Продаж за гривні (Сума продажу = валюта, Отримує = UAH): клієнт платить
-    // готівкою (Клієнт приніс, UAH), решта = приніс − гривнева вартість угоди.
-    if (mode === 'SELL' && clientCur === 'UAH' && rcvCur === 'UAH' && qtyCur !== 'UAH') {
-      const paid = parseFloat(clientAmt) || 0;
+    // готівкою (Клієнт приніс), решта = приніс − гривнева вартість угоди.
+    // Валюта в «Клієнт приніс» — довідкова: оцінюємо її в гривні за курсом купівлі.
+    if (mode === 'SELL' && rcvCur === 'UAH' && qtyCur !== 'UAH') {
+      const paid = (parseFloat(clientAmt) || 0) * getBuyRate(clientCur);
       if (!paid || !rcv) return null;
       const diff = paid - rcv; // у гривні
       if (Math.abs(diff) < 0.005) return 0;
@@ -224,13 +225,13 @@ export default function OperationForm({
     const uah = shortfall * sellRateOf(rcvCur);
     const chgRate = sellRateOf(chgCur);
     return chgRate ? uah / chgRate : null;
-  }, [qtyAmt, rcvAmt, qtyCur, rcvCur, chgCur, clientCur, clientAmt, mode, rateNum, getSellRate]);
+  }, [qtyAmt, rcvAmt, qtyCur, rcvCur, chgCur, clientCur, clientAmt, mode, rateNum, getBuyRate, getSellRate]);
 
   // ── Balance warning ───────────────────────────────────────────────────────
   const rcvAmtNum = parseFloat(rcvAmt) || 0;
   const qtyAmtNum = parseFloat(qtyAmt) || 0;
   // Продаж за гривні: каса видає клієнту валюту «Сума продажу» (qtyCur), а не UAH.
-  const sellNewFx = mode === 'SELL' && clientCur === 'UAH' && rcvCur === 'UAH' && qtyCur !== 'UAH';
+  const sellNewFx = mode === 'SELL' && rcvCur === 'UAH' && qtyCur !== 'UAH';
   const payoutCur = sellNewFx ? qtyCur : rcvCur;
   const payoutAmt = sellNewFx ? qtyAmtNum : rcvAmtNum;
   const balanceWarning = useMemo(() => {
@@ -259,9 +260,11 @@ export default function OperationForm({
   };
 
   // Клієнт приніс: currency. «Сума продажу»/«Кількість» — завжди іноземна, тож
-  // синхронізуємо лише коли клієнт приносить валюту (Купівля, крос), не UAH (Продаж).
+  // синхронізуємо лише коли клієнт приносить валюту (Купівля, крос).
+  // Продаж за гривні: поле довідкове — угоду (валюту продажу, курс) не чіпаємо.
   const handleClientCurChange = (cur: string) => {
     setClientCur(cur);
+    if (sellNewFx) return;
     if (cur !== 'UAH') { setHSumCur(cur); setQtyCur(cur); }
     setRateManual(false); // refresh rate for new currency
   };
@@ -279,11 +282,11 @@ export default function OperationForm({
   // Клієнт приніс: amount.
   //  • Купівля/крос (Клієнт приніс = валюта операції) → синхронізує «Кількість» і
   //    перераховує «Отримує».
-  //  • Продаж (Клієнт приніс = UAH готівка) → незалежне поле лише для розрахунку решти,
+  //  • Продаж за гривні → незалежне поле лише для розрахунку решти,
   //    нічого не перераховує («Сума продажу» вводиться окремо).
   const handleClientAmtChange = (val: string) => {
     setClientAmt(val);
-    if (clientCur !== qtyCur) return; // Продаж за гривні: тільки готівка для решти
+    if (sellNewFx || clientCur !== qtyCur) return; // Продаж за гривні: тільки готівка для решти
     setHSumAmt(val);
     setHConvManual(false); // reset conv to auto-calc
     setQtyAmt(val);
@@ -344,6 +347,8 @@ export default function OperationForm({
   // Отримує: currency → reset rate (нова валюта = новий курс)
   const handleRcvCurChange = (cur: string) => {
     setRcvCur(cur);
+    // Продаж → крос: «Клієнт приніс» перестає бути довідковим і знову задає валюту угоди
+    if (sellNewFx && cur && cur !== 'UAH' && clientCur !== 'UAH') { setHSumCur(clientCur); setQtyCur(clientCur); }
     setRateManual(false); // дозволяємо ринковому курсу оновитись через useEffect
     setRcvAmt('');        // очищаємо — буде перераховано після оновлення rateRaw
   };
@@ -387,6 +392,18 @@ export default function OperationForm({
     const factor = hConvFactor(hSumCur, hConvCur);
     if (factor) setHSumAmt((conv / factor).toFixed(2));
   };
+
+  // Довідково (Продаж): скільки «Клієнт приніс» становить у валюті «Отримує».
+  // Каса приймає валюту клієнта за купівлею, видає за продажем; крос — за курсом угоди.
+  const clientConv = (() => {
+    const amt = parseFloat(clientAmt) || 0;
+    if (!amt || !rcvCur) return null;
+    if (clientCur === rcvCur) return amt;
+    if (clientCur !== 'UAH' && rcvCur !== 'UAH') return rateNum > 0 ? amt * rateNum : null;
+    const from = getBuyRate(clientCur);
+    const to = getSellRate(rcvCur);
+    return from && to ? (amt * from) / to : null;
+  })();
 
   // ── Submit ────────────────────────────────────────────────────────────────
   const qtyNum = parseFloat(qtyAmt) || 0;
@@ -507,6 +524,19 @@ export default function OperationForm({
         />
       </div>
       {mode === 'BUY' && quickKeys(clientAmt, handleClientAmtChange)}
+    </div>
+  );
+
+  const clientConvField = (
+    <div className="sm:w-44 shrink-0 space-y-1">
+      <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+        {rcvCur ? `Це в ${rcvCur}` : 'Перерахунок'}
+      </div>
+      <div className={`flex items-center justify-end rounded px-2 py-1 font-bold text-xl border border-transparent bg-gray-100 ${
+        clientConv === null ? 'text-gray-300' : 'text-gray-700'
+      }`}>
+        {clientConv === null ? '—' : `≈ ${fmtMoney(clientConv)}`}
+      </div>
     </div>
   );
 
@@ -665,10 +695,11 @@ export default function OperationForm({
           {/* Ряд 2: швидкі суми → заповнюють «Сума продажу» */}
           {quickKeys(qtyAmt, handleQtyAmtChange)}
 
-          {/* Ряд 3: Курс | Клієнт приніс | Решта */}
+          {/* Ряд 3: Курс | Клієнт приніс | Перерахунок | Решта */}
           <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-start">
             {rateField}
             {clientField}
+            {clientConvField}
             {changeField}
           </div>
 
