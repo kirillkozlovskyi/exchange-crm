@@ -19,6 +19,7 @@ import { shiftCashBalanceWithTransfers } from '../lib/shift-balance';
 import { usdtProfit, usdtProfitUsd } from '../lib/usdt';
 import { offlineQueue, isNetworkError, type QueuedOp } from '../lib/offline-queue';
 import UsdtModal from '../components/cashier/UsdtModal';
+import CurrencySelect from '../components/CurrencySelect';
 
 type Tab = 'operations' | 'transfers';
 
@@ -1312,15 +1313,13 @@ function CashMovementModal({
           <div className="flex gap-3">
             <div className="flex-[3] min-w-0">
               <label className="block text-sm text-gray-600 mb-1">Валюта</label>
-              <select
+              <CurrencySelect
                 value={currency}
-                onChange={(e) => setCurrency(e.target.value)}
-                className={`w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 ${ui.ring} disabled:bg-gray-100 disabled:text-gray-400`}
-              >
-                {currencies.map((c) => (
-                  <option key={c} value={c}>{c} (в касі {fmtMoney(balance[c] ?? 0)})</option>
-                ))}
-              </select>
+                onChange={setCurrency}
+                currencies={currencies}
+                suffix={(c) => ` (в касі ${fmtMoney(balance[c] ?? 0)})`}
+                className={`w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 ${ui.ring}`}
+              />
             </div>
             <div className="flex-[2] min-w-0">
               <label className="block text-sm text-gray-600 mb-1">Сума</label>

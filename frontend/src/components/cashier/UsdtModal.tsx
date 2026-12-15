@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import api from '../../api/axios';
 import { fmtNum } from '../../lib/format';
 import { suggestUsdtSettle, type UsdtSide } from '../../lib/usdt';
+import CurrencySelect from '../CurrencySelect';
 
 type Rate = { currency: string; buy: number | string; sell: number | string };
 
@@ -228,13 +229,11 @@ export default function UsdtModal({
           <div className="flex gap-2">
             <div className="flex-1">
               <label className="block text-xs text-gray-500 mb-0.5">Валюта розрахунку</label>
-              <select value={settleCurrency}
-                onChange={(e) => { setSettleCurrency(e.target.value); setTouchedSettle(false); }}
-                className="w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500">
-                {currencies.map((c) => (
-                  <option key={c} value={c}>{c} (в касі {fmtNum(balance[c] ?? 0, 0)})</option>
-                ))}
-              </select>
+              <CurrencySelect value={settleCurrency}
+                onChange={(c) => { setSettleCurrency(c); setTouchedSettle(false); }}
+                currencies={currencies}
+                suffix={(c) => ` (в касі ${fmtNum(balance[c] ?? 0, 0)})`}
+                className="w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500" />
             </div>
             <div className="flex-1">
               <label className="block text-xs text-gray-500 mb-0.5">

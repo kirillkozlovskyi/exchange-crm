@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from 'react';
 import api from '../../api/axios';
 import { fmtNum } from '../../lib/format';
 import { format } from 'date-fns';
+import CurrencySelect from '../CurrencySelect';
 
 type Filter = 'all' | 'IN' | 'OUT';
 
@@ -131,16 +132,9 @@ export default function CashMovementsAdmin() {
               </button>
             ))}
           </div>
-          <select
-            value={cur}
-            onChange={(e) => setCur(e.target.value)}
-            className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="all">Усі валюти</option>
-            {curOptions.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
+          <CurrencySelect value={cur} onChange={setCur} currencies={curOptions}
+            empty={{ value: 'all', label: 'Усі валюти' }}
+            className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
 
           <input
             type="date" value={date} onChange={(e) => setDate(e.target.value)}

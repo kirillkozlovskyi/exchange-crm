@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../api/axios';
 import { fmtNum } from '../../lib/format';
+import CurrencySelect from '../CurrencySelect';
 
 const CURRENCIES = ['UAH', 'USD', 'EUR', 'PLN', 'GBP', 'CHF', 'CAD', 'CZK'];
 
@@ -197,13 +198,8 @@ export default function TransferPanel({
           <div className="flex gap-2">
             <div className="flex-1">
               <label className="block text-sm text-gray-600 mb-1">Валюта</label>
-              <select
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value)}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
-              </select>
+              <CurrencySelect value={currency} onChange={setCurrency} currencies={CURRENCIES}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
             </div>
             <div className="flex-1">
               <label className="block text-sm text-gray-600 mb-1">Сума</label>
@@ -232,13 +228,8 @@ export default function TransferPanel({
             <div className="flex gap-2 bg-blue-50 border border-blue-200 rounded-lg p-2">
               <div className="flex-1">
                 <label className="block text-xs text-gray-600 mb-1">Отримуєте назад: валюта</label>
-                <select
-                  value={counterCurrency}
-                  onChange={(e) => setCounterCurrency(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
-                </select>
+                <CurrencySelect value={counterCurrency} onChange={setCounterCurrency} currencies={CURRENCIES}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
               </div>
               <div className="flex-1">
                 <label className="block text-xs text-gray-600 mb-1">Сума</label>

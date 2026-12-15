@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { format, subDays } from 'date-fns';
 import api from '../../api/axios';
+import CurrencySelect from '../CurrencySelect';
 
 // Історія офіційного курсу НБУ (адмінка → Курси → «Історія курсів НБУ»).
 // Дані — напряму з НБУ через бекенд, у себе не зберігаємо.
@@ -55,9 +56,7 @@ export default function NbuHistory({ onBack }: { onBack: () => void }) {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <select value={valcode} onChange={(e) => setValcode(e.target.value)} className={inputCls}>
-          {codes.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
+        <CurrencySelect value={valcode} onChange={setValcode} currencies={codes} className={inputCls} />
         <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} className={inputCls} />
         <span className="text-gray-400">—</span>
         <input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} className={inputCls} />

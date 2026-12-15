@@ -9,6 +9,7 @@ import { printReceipt } from '../cashier/OperationsList';
 import AdminCloseShift from './AdminCloseShift';
 import { usdtProfit, usdtProfitUsd } from '../../lib/usdt';
 import { fmtMoney, fmtNum as fmt, fmtRate } from '../../lib/format';
+import CurrencySelect from '../CurrencySelect';
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   OPEN: { label: 'Відкрита', cls: 'bg-green-100 text-green-700' },
@@ -951,10 +952,8 @@ export function ShiftDetail({ shiftId, onProfitSaved, onShiftClosed }: { shiftId
                 <option value="BUY">Купівля</option>
                 <option value="SELL">Продаж</option>
               </select>
-              <select value={fCur} onChange={(e) => setFCur(e.target.value)} className={selCls}>
-                <option value="all">Усі валюти</option>
-                {opCurrencies.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
+              <CurrencySelect value={fCur} onChange={setFCur} currencies={opCurrencies}
+                empty={{ value: 'all', label: 'Усі валюти' }} className={selCls} />
             </div>
           );
           return (

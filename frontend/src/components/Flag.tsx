@@ -11,6 +11,18 @@ const CRYPTO: Record<string, string> = {
   USDT: '₮', USDC: '$', BTC: '₿', ETH: 'Ξ', TRX: '⨯', BNB: 'B', DAI: '◈',
 };
 
+// Власні різновиди валют (USDW, USDG, WUSDT…) — код не з 3 літер. Прапор базової
+// валюти зробив би їх невідрізними від неї, тож показуємо яскравий значок з
+// літерою, якою код відрізняється від бази: USDW → W, GUSDT → G.
+const CUSTOM_COLORS = ['bg-violet-600', 'bg-orange-500', 'bg-fuchsia-600', 'bg-black', 'bg-amber-800'];
+
+function customBadge(cur: string): { mark: string; color: string } | null {
+  if (!cur || cur.length === 3) return null;
+  const mark = cur.replace(/USDT|USD|EUR|UAH/, '') || cur;
+  const sum = [...cur].reduce((s, ch) => s + ch.charCodeAt(0), 0);
+  return { mark: mark.slice(0, 2), color: CUSTOM_COLORS[sum % CUSTOM_COLORS.length] };
+}
+
 function countryOf(currency: string): string | null {
   if (currency in OVERRIDES) return OVERRIDES[currency] || null;
   const cc = currency.slice(0, 2).toLowerCase();
@@ -33,6 +45,18 @@ export default function Flag({
         title={cur}
       >
         {CRYPTO[cur]}
+      </span>
+    );
+  }
+  const custom = customBadge(cur);
+  if (custom) {
+    return (
+      <span
+        className={`inline-flex items-center justify-center rounded-sm text-white font-black leading-none align-middle ${custom.color} ${className}`}
+        style={{ width: '1.33em', height: '1em' }}
+        title={cur}
+      >
+        <span style={{ fontSize: custom.mark.length > 1 ? '0.6em' : '0.8em' }}>{custom.mark}</span>
       </span>
     );
   }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../../api/axios';
 import { format } from 'date-fns';
 import { fmtMoney as fmt } from '../../lib/format';
+import CurrencySelect from '../CurrencySelect';
 
 const CATEGORIES = ['Оренда', 'Зарплата', 'Комунальні', 'Податки', 'Обладнання', 'Інше'];
 
@@ -96,9 +97,7 @@ export default function ExpensesAdmin() {
           <div className="flex gap-2">
             <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)}
               placeholder={currency === 'UAH' ? 'Сума ₴' : `Сума ${currency}`} className={`${inputCls} min-w-0 flex-1`} />
-            <select value={currency} onChange={(e) => setCurrency(e.target.value)} className={inputCls} title="Валюта витрати">
-              {currencies.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+            <CurrencySelect value={currency} onChange={setCurrency} currencies={currencies} className={inputCls} title="Валюта витрати" />
           </div>
           <select value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
             {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}

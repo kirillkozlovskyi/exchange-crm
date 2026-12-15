@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { WORLD_CURRENCIES } from '../../data/currencyMeta';
+import Flag from '../Flag';
 
 export default function CurrencyAutocomplete({
   value,
@@ -72,7 +73,7 @@ export default function CurrencyAutocomplete({
               onMouseDown={() => select(c)}
               className="w-full flex items-center gap-2 px-3 py-2 hover:bg-blue-50 text-left text-sm"
             >
-              <span className="text-lg leading-none">{c.flag}</span>
+              <Flag currency={c.code} className="text-lg shrink-0" />
               <span className="font-mono font-bold text-gray-800 w-10">{c.code}</span>
               <span className="text-gray-500 truncate">{c.name}</span>
             </button>

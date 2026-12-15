@@ -4,6 +4,7 @@ import { fmtMoney, fmtNum } from '../../lib/format';
 import { format } from 'date-fns';
 import CompanyBalanceCard from './CompanyBalanceCard';
 import UsdtBankSection from './UsdtBankSection';
+import CurrencySelect from '../CurrencySelect';
 
 type Balances = { currencies: { currency: string; amount: number }[]; usdt: number };
 type Movement = {
@@ -101,10 +102,8 @@ export default function CashBankAdmin() {
         <div className="mt-4 border-t pt-3">
           <div className="text-xs text-gray-500 mb-1">Депозит / зняття (ззовні)</div>
           <div className="flex gap-2 flex-wrap items-center max-w-2xl">
-            <select value={currency} onChange={(e) => setCurrency(e.target.value)}
-              className="border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
-              {uniqCurrencies.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+            <CurrencySelect value={currency} onChange={setCurrency} currencies={uniqCurrencies}
+              className="border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
             <input type="number" step="0.01" min="0" value={amount} onChange={(e) => setAmount(e.target.value)}
               placeholder="0.00"
               className="flex-1 min-w-[140px] border border-gray-300 rounded px-2 py-1.5 text-right text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />

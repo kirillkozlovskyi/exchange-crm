@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useEffect } from 'react';
 import api from '../../api/axios';
 import { fmtNum, fmtMoney } from '../../lib/format';
 import { printReceipt, type ReceiptInfo } from './OperationsList';
+import CurrencySelect from '../CurrencySelect';
 import { offlineQueue, isNetworkError } from '../../lib/offline-queue';
 
 type OpMode = 'BUY' | 'SELL';
@@ -16,11 +17,9 @@ function CurSelect({
   currencies: string[]; placeholder?: boolean; className?: string;
 }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}
-      className={`border border-gray-300 rounded px-1.5 py-1 font-bold focus:outline-none focus:ring-2 focus:ring-blue-400 ${className}`}>
-      {placeholder && <option value="">—</option>}
-      {currencies.map((c) => <option key={c} value={c}>{c}</option>)}
-    </select>
+    <CurrencySelect value={value} onChange={onChange} currencies={currencies}
+      empty={placeholder ? { value: '', label: '—' } : undefined}
+      className={`shrink-0 border border-gray-300 rounded px-1.5 py-1 font-bold focus:outline-none focus:ring-2 focus:ring-blue-400 ${className}`} />
   );
 }
 
@@ -499,7 +498,7 @@ export default function OperationForm({
     <div className="flex-1 min-w-0 space-y-1">
       <div className="text-xs font-semibold text-gray-900 uppercase tracking-wider">Клієнт приніс</div>
       <div className="flex gap-1">
-        <CurSelect value={clientCur} onChange={handleClientCurChange} currencies={clientCurrencies} className="w-20 text-base" />
+        <CurSelect value={clientCur} onChange={handleClientCurChange} currencies={clientCurrencies} className="w-32 text-base" />
         <input
           type="number" min="0" step="1" value={clientAmt}
           onChange={(e) => handleClientAmtChange(e.target.value)}
@@ -540,7 +539,7 @@ export default function OperationForm({
         {mode === 'SELL' ? 'Сума продажу' : 'Кількість'}
       </div>
       <div className="flex gap-1">
-        <CurSelect value={qtyCur} onChange={handleQtyCurChange} currencies={foreignCurrencies} className={`w-20 text-base ${qtyWarn ? 'border-red-400' : ''}`} />
+        <CurSelect value={qtyCur} onChange={handleQtyCurChange} currencies={foreignCurrencies} className={`w-32 text-base ${qtyWarn ? 'border-red-400' : ''}`} />
         <input
           type="number" min="0" step="1" value={qtyAmt}
           onChange={(e) => handleQtyAmtChange(e.target.value)}
@@ -556,7 +555,7 @@ export default function OperationForm({
     <div className="flex-1 min-w-0 space-y-1">
       <div className="text-xs font-semibold text-gray-900 uppercase tracking-wide">Отримує</div>
       <div className="flex gap-1">
-        <CurSelect value={rcvCur} onChange={handleRcvCurChange} currencies={allCurrencies} placeholder className={`w-20 text-base ${rcvWarn ? 'border-red-400' : ''}`} />
+        <CurSelect value={rcvCur} onChange={handleRcvCurChange} currencies={allCurrencies} placeholder className={`w-32 text-base ${rcvWarn ? 'border-red-400' : ''}`} />
         <div className={`flex-1 min-w-0 flex border rounded ${rcvWarn ? 'border-red-400 bg-red-50' : 'border-dashed border-gray-300 bg-gray-50'}`}>
           <input
             type="number" min="0" step="1" value={rcvAmt}
@@ -574,7 +573,7 @@ export default function OperationForm({
     <div className="flex-1 min-w-0 space-y-1">
       <div className="text-xs font-semibold text-gray-900 uppercase tracking-wide">Решта</div>
       <div className="flex gap-1">
-        <CurSelect value={chgCur} onChange={setChgCur} currencies={allCurrencies} className="w-20 text-base" />
+        <CurSelect value={chgCur} onChange={setChgCur} currencies={allCurrencies} className="w-32 text-base" />
         <div className={`flex-1 min-w-0 flex items-center justify-end rounded px-2 py-1 font-bold text-xl border ${
           changeAmt === null ? 'border-gray-200 bg-gray-50 text-gray-300' :
           changeAmt < -0.005 ? 'border-red-300 bg-red-50 text-red-700' :

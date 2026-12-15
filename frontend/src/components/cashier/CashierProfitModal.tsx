@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import api from '../../api/axios';
 import { WORLD_CURRENCIES } from '../../data/currencyMeta';
+import CurrencySelect from '../CurrencySelect';
 
 /**
  * Прибуток за розрахунком касира — довідкове поле (не впливає на облік).
@@ -72,13 +73,8 @@ export default function CashierProfitModal({
           </div>
           <div className="w-32">
             <label className="text-xs text-gray-500 block mb-1">Валюта</label>
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
-            >
-              {currencies.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+            <CurrencySelect value={currency} onChange={setCurrency} currencies={currencies}
+              className="w-full border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
           </div>
         </div>
 

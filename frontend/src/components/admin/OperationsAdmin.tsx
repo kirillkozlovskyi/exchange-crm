@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import api from '../../api/axios';
 import { fmtNum, fmtMoney, fmtRate } from '../../lib/format';
 import { format } from 'date-fns';
+import CurrencySelect from '../CurrencySelect';
 
 type Edit = {
   id: number;
@@ -211,10 +212,8 @@ export default function OperationsAdmin() {
             <button onClick={() => setDate('')} className="text-xs text-gray-400 hover:text-gray-600">✕ день</button>
           )}
 
-          <select value={fCur} onChange={(e) => setFCur(e.target.value)} className={selCls}>
-            <option value="all">Усі валюти</option>
-            {currencies.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
+          <CurrencySelect value={fCur} onChange={setFCur} currencies={currencies}
+            empty={{ value: 'all', label: 'Усі валюти' }} className={selCls} />
 
           <select value={fCashier} onChange={(e) => setFCashier(e.target.value)} className={selCls}>
             <option value="all">Усі касири</option>
