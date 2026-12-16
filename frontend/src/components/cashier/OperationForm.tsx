@@ -498,7 +498,7 @@ export default function OperationForm({
             key={v}
             type="button"
             onClick={() => onPick(String(v))}
-            className={`px-2.5 py-1 rounded text-base font-semibold border transition ${
+            className={`px-2.5 py-1 touch:px-3.5 touch:py-1.5 rounded text-base font-semibold border transition ${
               Number(current) === v
                 ? 'bg-blue-600 text-white border-blue-600'
                 : 'bg-white text-gray-700 border-gray-300 hover:border-blue-400 hover:text-blue-700'
@@ -512,7 +512,7 @@ export default function OperationForm({
 
   // ── Поля (фрагменти, переставляються залежно від режиму) ──
   const clientField = (
-    <div className="flex-1 min-w-0 space-y-1">
+    <div className="flex-1 min-w-0 sm:min-w-[240px] space-y-1">
       <div className="text-xs font-semibold text-gray-900 uppercase tracking-wider">Клієнт приніс</div>
       <div className="flex gap-1">
         <CurSelect value={clientCur} onChange={handleClientCurChange} currencies={clientCurrencies} className="w-32 text-base" />
@@ -564,7 +564,7 @@ export default function OperationForm({
   );
 
   const qtyField = (
-    <div className="flex-1 min-w-0 space-y-1">
+    <div className="flex-1 min-w-0 sm:min-w-[240px] space-y-1">
       <div className="text-xs font-semibold text-gray-900 uppercase tracking-wide">
         {mode === 'SELL' ? 'Сума продажу' : 'Кількість'}
       </div>
@@ -582,7 +582,7 @@ export default function OperationForm({
   );
 
   const rcvField = (
-    <div className="flex-1 min-w-0 space-y-1">
+    <div className="flex-1 min-w-0 sm:min-w-[240px] space-y-1">
       <div className="text-xs font-semibold text-gray-900 uppercase tracking-wide">Отримує</div>
       <div className="flex gap-1">
         <CurSelect value={rcvCur} onChange={handleRcvCurChange} currencies={allCurrencies} placeholder className={`w-32 text-base ${rcvWarn ? 'border-red-400' : ''}`} />
@@ -600,7 +600,7 @@ export default function OperationForm({
   );
 
   const changeField = showChange ? (
-    <div className="flex-1 min-w-0 space-y-1">
+    <div className="flex-1 min-w-0 sm:min-w-[240px] space-y-1">
       <div className="text-xs font-semibold text-gray-900 uppercase tracking-wide">Решта</div>
       <div className="flex gap-1">
         <CurSelect value={chgCur} onChange={setChgCur} currencies={allCurrencies} className="w-32 text-base" />
@@ -667,13 +667,13 @@ export default function OperationForm({
 
   return (
     <div className="bg-white shadow p-3 space-y-2.5">
-      <div className="text-xs font-semibold text-gray-900 uppercase tracking-wider">Нова операція</div>
+      <div className="hidden desk:block text-xs font-semibold text-gray-900 uppercase tracking-wider">Нова операція</div>
 
       {/* Mode tabs */}
       <div className="flex gap-2">
         {(['BUY', 'SELL'] as OpMode[]).map((m) => (
           <button key={m} onClick={() => handleModeChange(m)}
-            className={`flex-1 py-1 rounded text-lg font-bold border transition ${
+            className={`flex-1 py-1 touch:py-2 rounded text-lg font-bold border transition ${
               mode === m
                 ? (m === 'BUY' ? 'bg-green-600 text-white border-green-600' : 'bg-red-600 text-white border-red-600')
                 : m === 'BUY' ? 'border-green-200 text-green-700 hover:bg-green-50' : 'border-red-200 text-red-700 hover:bg-red-50'
@@ -687,7 +687,7 @@ export default function OperationForm({
         /* ── ПРОДАЖ ── */
         <>
           {/* Ряд 1: Сума продажу | Отримує */}
-          <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-start">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 items-stretch sm:items-start">
             {qtyField}
             {rcvField}
           </div>
@@ -696,7 +696,7 @@ export default function OperationForm({
           {quickKeys(qtyAmt, handleQtyAmtChange)}
 
           {/* Ряд 3: Курс | Клієнт приніс | Перерахунок | Решта */}
-          <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-start">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 items-stretch sm:items-start">
             {rateField}
             {clientField}
             {clientConvField}
@@ -710,7 +710,7 @@ export default function OperationForm({
         /* ── КУПІВЛЯ ── */
         <>
           {/* Ряд 1: Клієнт приніс + Курс */}
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-start">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 items-stretch sm:items-start">
             {clientField}
             {rateField}
           </div>
@@ -719,7 +719,7 @@ export default function OperationForm({
           <div className="hidden">{helpersBlock}</div>
 
           {/* Ряд 3: Кількість | Отримує | Решта */}
-          <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-start">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 items-stretch sm:items-start">
             {qtyField}
             {rcvField}
             {changeField}
@@ -734,7 +734,7 @@ export default function OperationForm({
       <button
         onClick={() => setShowConfirm(true)}
         disabled={!qtyNum || !rcvAmtNum || !rcvCur || !!balanceWarning}
-        className={`w-full font-bold py-1 rounded disabled:opacity-50 transition text-base text-white ${submitColor}`}>
+        className={`w-full font-bold py-1 touch:py-3 rounded disabled:opacity-50 transition text-base text-white ${submitColor}`}>
         {qtyNum && rcvAmtNum && rcvCur
           ? `${mode === 'BUY' ? 'Купівля' : 'Продаж'}: ${fmtNum(summary.fromAmt)} ${summary.fromCur} → ${fmtNum(summary.toAmt)} ${summary.toCur}`
           : mode === 'BUY' ? 'Провести купівлю' : 'Провести продаж'
@@ -787,11 +787,11 @@ export default function OperationForm({
 
             <div className="flex gap-2 pt-1">
               <button onClick={() => setShowConfirm(false)}
-                className="flex-1 py-1 rounded border border-gray-300 text-gray-700 font-medium text-sm hover:bg-gray-50 transition">
+                className="flex-1 py-1 touch:py-3 rounded border border-gray-300 text-gray-700 font-medium text-sm hover:bg-gray-50 transition">
                 Скасувати
               </button>
               <button onClick={handleSubmit} disabled={loading}
-                className={`flex-1 py-1 rounded text-white font-semibold text-sm disabled:opacity-50 transition ${submitColor}`}>
+                className={`flex-1 py-1 touch:py-3 rounded text-white font-semibold text-sm disabled:opacity-50 transition ${submitColor}`}>
                 {loading ? 'Збереження...' : 'Підтвердити'}
               </button>
             </div>

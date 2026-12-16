@@ -134,7 +134,7 @@ export default function CurrencySelect({
               aria-selected={o === value}
               onMouseEnter={() => setActive(i)}
               onClick={() => pick(o)}
-              className={`flex items-center gap-2.5 px-3 py-2 text-base whitespace-nowrap cursor-pointer ${
+              className={`flex items-center gap-2.5 px-3 py-2 touch:py-3 text-base whitespace-nowrap cursor-pointer ${
                 i === active ? 'bg-blue-50' : ''
               } ${o === value ? 'font-bold text-blue-700' : 'font-medium text-gray-800'}`}
             >

@@ -105,6 +105,17 @@ describe('TransfersService — серверні правила', () => {
       await expect(service.confirm(10, 99, ADMIN)).resolves.toBeDefined();
     });
 
+    // Адмін за касою бачить спливашкою ЛИШЕ kind=TRANSFER (решта його сповіщень —
+    // сотні адмінських подій); без позначки він не дізнався б про відповідь.
+    it('відповідь відправнику позначена TRANSFER — і при прийнятті, і при відмові', async () => {
+      const prisma = makePrisma({ transfer: pendingTransfer }) as any;
+      const service = new TransfersService(prisma);
+      await service.confirm(10, 99, ADMIN);
+      await service.reject(10, 99, undefined, ADMIN);
+      const kinds = prisma.notification.create.mock.calls.map(([a]: any) => a.data.kind);
+      expect(kinds).toEqual(['TRANSFER', 'TRANSFER']);
+    });
+
     it('своп: блокує підтвердження без достатньої зустрічної валюти', async () => {
       // Отримувач має 50 USD, а своп вимагає віддати 100 USD.
       const swap = { ...pendingTransfer, counterCurrency: 'USD', counterAmount: 100 };

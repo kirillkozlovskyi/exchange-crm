@@ -165,6 +165,7 @@ export class TransfersService {
     await this.prisma.notification.create({
       data: {
         userId: transfer.sentBy.id,
+        kind: 'TRANSFER',
         message: `✅ ${transfer.counterCurrency ? 'Своп' : 'Передачу'} ${legText} прийнято касою «${toPointName}» (${confirmedUser?.name ?? ''})`,
       },
     });
@@ -228,6 +229,7 @@ export class TransfersService {
     await this.prisma.notification.create({
       data: {
         userId: transfer.sentBy.id,
+        kind: 'TRANSFER',
         message: `❌ ${transfer.counterCurrency ? 'Своп' : 'Передачу'} ${legText} відхилено касою «${toPointName}» (${rejectedUser?.name ?? ''}).${noteText}`,
       },
     });

@@ -168,7 +168,7 @@ export default function ExpensesAdmin() {
                         </span>
                       )}
                     </td>
-                    <td className={`py-2 pr-4 text-right font-medium ${e.cancelled ? 'text-gray-400 line-through' : 'text-red-600'}`}>
+                    <td className={`py-2 pr-4 text-right whitespace-nowrap font-medium ${e.cancelled ? 'text-gray-400 line-through' : 'text-red-600'}`}>
                       {e.currencyAmount != null ? (
                         <>
                           −{fmt(e.currencyAmount)} {e.currency}

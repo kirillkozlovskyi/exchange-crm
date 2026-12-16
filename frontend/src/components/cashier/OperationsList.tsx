@@ -229,7 +229,7 @@ function OpRow({
           <button
             onClick={() => onPrint(op)}
             title={`Друк чека № ${op.number}`}
-            className="p-1 rounded text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition inline-flex"
+            className="p-1 touch:p-2.5 rounded text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition inline-flex"
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="6 9 6 2 18 2 18 9" />
@@ -239,9 +239,9 @@ function OpRow({
           </button>
         )}
       </td>
-      <td className={`py-1.5 px-1 text-right font-semibold tabular-nums ${numStr}`}>{fmtMoney(f.gaveAmt)}</td>
+      <td className={`py-1.5 px-1 text-right whitespace-nowrap font-semibold tabular-nums ${numStr}`}>{fmtMoney(f.gaveAmt)}</td>
       <td className="py-1.5 px-1"><CurCell cur={f.gaveCur} /></td>
-      <td className={`py-1.5 px-1 text-right font-semibold tabular-nums ${numStr}`}>{fmtMoney(f.gotAmt)}</td>
+      <td className={`py-1.5 px-1 text-right whitespace-nowrap font-semibold tabular-nums ${numStr}`}>{fmtMoney(f.gotAmt)}</td>
       <td className="py-1.5 px-1"><CurCell cur={f.gotCur} /></td>
       <td className={`py-1.5 px-1 text-right text-xs whitespace-nowrap font-medium ${isCustom ? 'text-orange-500' : 'text-gray-500'}`} title={ratePair}>
         {isCustom && '✱'}{opRate.toFixed(2)}
@@ -255,7 +255,7 @@ function OpRow({
           <span className="inline-flex gap-0.5 items-center">
             {/* Прибуток за розрахунком касира (довідково) — підсвічуємо, якщо вже заповнено. */}
             <button onClick={() => onProfit(op)}
-              className={`p-1 rounded transition text-sm leading-none font-bold ${
+              className={`p-1 touch:p-2.5 touch:text-base rounded transition text-sm leading-none font-bold ${
                 op.cashierProfit != null && op.cashierProfit !== ''
                   ? 'text-green-600 hover:bg-green-50'
                   : 'text-gray-400 hover:text-green-600 hover:bg-green-50'
@@ -263,12 +263,12 @@ function OpRow({
               title="Прибуток з операції (ваш розрахунок)">₴</button>
             {canEdit && (
               <button onClick={() => onEdit(op)}
-                className="p-1 rounded text-gray-600 hover:text-blue-600 hover:bg-blue-50 transition text-sm leading-none font-bold"
+                className="p-1 touch:p-2.5 touch:text-base rounded text-gray-600 hover:text-blue-600 hover:bg-blue-50 transition text-sm leading-none font-bold"
                 title="Редагувати операцію">✎</button>
             )}
             {withinWindow && (
               <button onClick={() => onStorno(op)}
-                className="p-1 rounded text-red-500 hover:text-red-700 hover:bg-red-50 transition text-sm leading-none font-black"
+                className="p-1 touch:p-2.5 touch:text-base rounded text-red-500 hover:text-red-700 hover:bg-red-50 transition text-sm leading-none font-black"
                 title={`Сторно — дозволено ${stornoWindowMin} хв після операції`}>✕</button>
             )}
           </span>
@@ -521,12 +521,12 @@ export default function OperationsList({
             <div className="flex gap-1 mt-1.5 bg-gray-100 rounded p-0.5">
               <button
                 onClick={() => setOpTab('buy')}
-                className={`flex-1 py-1 rounded text-sm font-semibold transition ${opTab === 'buy' ? 'bg-white shadow text-green-700' : 'text-gray-500'}`}>
+                className={`flex-1 py-1 touch:py-2 rounded text-sm font-semibold transition ${opTab === 'buy' ? 'bg-white shadow text-green-700' : 'text-gray-500'}`}>
                 🟢 Купівля ({clientBuyOps.length})
               </button>
               <button
                 onClick={() => setOpTab('sell')}
-                className={`flex-1 py-1 rounded text-sm font-semibold transition ${opTab === 'sell' ? 'bg-white shadow text-red-600' : 'text-gray-500'}`}>
+                className={`flex-1 py-1 touch:py-2 rounded text-sm font-semibold transition ${opTab === 'sell' ? 'bg-white shadow text-red-600' : 'text-gray-500'}`}>
                 🔴 Продаж ({clientSellOps.length})
               </button>
             </div>
@@ -535,7 +535,7 @@ export default function OperationsList({
               <div className="flex flex-wrap gap-1.5 mt-1.5">
                 <button
                   onClick={() => setFilterCurs([])}
-                  className={`px-2.5 py-1 text-xs font-bold rounded border transition ${
+                  className={`px-2.5 py-1 touch:px-3 touch:py-2 text-xs font-bold rounded border transition ${
                     filterCurs.length === 0
                       ? 'bg-blue-600 text-white border-blue-600'
                       : 'border-gray-300 text-gray-600 hover:bg-gray-50'
@@ -549,7 +549,7 @@ export default function OperationsList({
                       onClick={() => setFilterCurs((prev) =>
                         active ? prev.filter((x) => x !== c) : [...prev, c]
                       )}
-                      className={`px-2.5 py-1 text-xs font-bold rounded border transition ${
+                      className={`px-2.5 py-1 touch:px-3 touch:py-2 text-xs font-bold rounded border transition ${
                         active
                           ? 'bg-blue-600 text-white border-blue-600'
                           : 'border-gray-300 text-gray-600 hover:bg-gray-50'

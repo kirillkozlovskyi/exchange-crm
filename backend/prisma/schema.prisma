@@ -410,7 +410,7 @@ model Notification {
   id        Int      @id @default(autoincrement())
   message   String
   // Вид події: RATE — зміна курсу адміном (банер на касі показує її окремо,
-  // тож тостом не дублюємо), null — загальне сповіщення. Журнал показує все.
+  // тож тостом не дублюємо), TRANSFER — відповідь на передачу, null — загальне сповіщення. Журнал показує все.
   kind      String?
   read      Boolean  @default(false)
   createdAt DateTime @default(now())

@@ -42,6 +42,8 @@ export default function CashierPage() {
   const { setInfo, setActions } = useShiftHeader();
 
   const fixedPointId = user?.exchangePointId ?? null;
+  // Дозволи «касир бачить/може» обмежують лише касира — адмін за касою має все.
+  const isAdmin = user?.role === 'ADMIN';
 
   const [loading, setLoading] = useState(true);
 
@@ -181,8 +183,8 @@ export default function CashierPage() {
         // Завантажуємо налаштування паралельно
         api.get('/settings/quick-amounts').then(({ data }) => setQuickAmounts(data)).catch(() => {});
         api.get('/settings/org-name').then(({ data }) => setOrgName(data.name ?? '')).catch(() => {});
-        api.get('/settings/cashier-see-profit').then(({ data }) => setCanSeeProfit(!!data.enabled)).catch(() => {});
-        api.get('/settings/cashier-expenses').then(({ data }) => setCanExpenses(!!data.enabled)).catch(() => {});
+        api.get('/settings/cashier-see-profit').then(({ data }) => setCanSeeProfit(isAdmin || !!data.enabled)).catch(() => {});
+        api.get('/settings/cashier-expenses').then(({ data }) => setCanExpenses(isAdmin || !!data.enabled)).catch(() => {});
 
         // Спочатку перевіряємо — чи є у юзера вже відкрита зміна
         const myShiftRes = await api.get('/shifts/my').catch(() => null);
@@ -407,7 +409,9 @@ export default function CashierPage() {
         const { data } = await api.get('/notifications');
         // Зміну курсу тостом не дублюємо: для неї є окремий банер зі звуком,
         // а два повідомлення про одну подію — це вже шум. У журналі вона є.
-        const toastable = data.filter((n: any) => n.kind !== 'RATE');
+        // Адміну — лише відповіді на його передачі: закриття змін і великі операції
+        // накопичуються сотнями й закрили б екран каси (вони є в дзвіночку).
+        const toastable = data.filter((n: any) => (isAdmin ? n.kind === 'TRANSFER' : n.kind !== 'RATE'));
         if (toastable.length > 0) setNotifications((prev) => {
           const existingIds = new Set(prev.map((n: any) => n.id));
           const newOnes = toastable.filter((n: any) => !existingIds.has(n.id));
@@ -784,19 +788,19 @@ export default function CashierPage() {
         </div>
       )}
 
-      {/* ── Підшапка: перемикач форма/список — лише на мобільному в Operations ── */}
+      {/* ── Підшапка: перемикач форма/список — телефон і планшет (до desk) ── */}
       {tab === 'operations' && (
-        <div className="lg:hidden bg-white border-b border-gray-200 px-3 py-2 flex items-center gap-3">
-          <div className="flex items-center gap-1 bg-gray-100 rounded p-0.5">
+        <div className="desk:hidden bg-white border-b border-gray-200 px-3 py-2 touch:py-1.5 flex items-center gap-3">
+          <div className="flex items-center gap-1 bg-gray-100 rounded p-0.5 touch:w-full touch:[&>button]:flex-1">
             <button
               onClick={() => setMobileView('form')}
-              className={`px-3 py-1 rounded text-xs font-medium transition ${mobileView === 'form' ? 'bg-white shadow text-blue-700' : 'text-gray-600'}`}
+              className={`px-3 py-1 touch:py-2 rounded text-xs touch:text-sm font-medium transition ${mobileView === 'form' ? 'bg-white shadow text-blue-700' : 'text-gray-600'}`}
             >
               ✏️ Форма
             </button>
             <button
               onClick={() => setMobileView('list')}
-              className={`px-3 py-1 rounded text-xs font-medium transition ${mobileView === 'list' ? 'bg-white shadow text-blue-700' : 'text-gray-600'}`}
+              className={`px-3 py-1 touch:py-2 rounded text-xs touch:text-sm font-medium transition ${mobileView === 'list' ? 'bg-white shadow text-blue-700' : 'text-gray-600'}`}
             >
               📋 Список
             </button>
@@ -808,9 +812,9 @@ export default function CashierPage() {
       {tab === 'operations' && (
         <div className="flex flex-1 min-h-0">
 
-          {/* Ліва колонка — список операцій (другорядний): вужча, на мобільному прихована коли активна форма */}
+          {/* Ліва колонка — список операцій (другорядний): вужча; до desk (телефон, планшет) прихована, коли активна форма */}
           <div className={`
-            lg:flex lg:w-2/5 lg:border-r lg:border-gray-200 lg:overflow-hidden lg:bg-white
+            desk:flex desk:flex-none desk:w-2/5 desk:border-r desk:border-gray-200 desk:overflow-hidden desk:bg-white
             ${mobileView === 'list' ? 'flex flex-1 overflow-hidden bg-white' : 'hidden'}
           `}>
             <div className="w-full h-full">
@@ -832,17 +836,19 @@ export default function CashierPage() {
             </div>
           </div>
 
-          {/* Права колонка (головна) — курси + нова операція */}
+          {/* Права колонка (головна) — курси + нова операція. Планшет горизонтально
+              (lg): курси/залишок ліворуч, форма праворуч — щоб форма була видна
+              без прокрутки; вертикально і на ПК — форма під курсами. */}
           <div className={`
-            lg:flex lg:flex-col lg:w-3/5 lg:overflow-y-auto lg:bg-gray-50
-            ${mobileView === 'form' ? 'flex flex-col flex-1 overflow-y-auto bg-gray-50' : 'hidden'}
+            desk:flex desk:flex-col desk:flex-none desk:w-3/5 desk:overflow-y-auto desk:bg-gray-50
+            ${mobileView === 'form' ? 'flex flex-col lg:flex-row flex-1 min-w-0 overflow-y-auto lg:overflow-hidden bg-gray-50' : 'hidden'}
           `}>
 
             {/* Курси валют + Залишок в касі — поруч (по 50%) */}
-            <div className="flex flex-col sm:flex-row border-b border-gray-200">
+            <div className="flex flex-col sm:flex-row lg:flex-col desk:flex-row flex-shrink-0 lg:w-[38%] desk:w-auto lg:overflow-y-auto desk:overflow-visible border-b lg:border-b-0 lg:border-r desk:border-r-0 desk:border-b border-gray-200 lg:bg-white">
 
               {/* Курси валют */}
-              <div className="bg-white px-3 py-2 w-full sm:w-1/2">
+              <div className="bg-white px-3 py-2 w-full sm:w-1/2 lg:w-full desk:w-1/2">
                 <div className="flex items-center text-xs font-semibold uppercase tracking-wider mb-1">
                   <span className="flex-1 text-gray-900">
                     Курси валют
@@ -862,7 +868,7 @@ export default function CashierPage() {
                     <div
                       key={r.currency}
                       onClick={() => setActiveCur(r.currency)}
-                      className={`flex items-center py-1 cursor-pointer rounded px-1 transition ${
+                      className={`flex items-center py-1 sm:py-0.5 lg:py-1 cursor-pointer rounded px-1 transition ${
                         activeCur === r.currency ? 'bg-blue-50' : 'hover:bg-gray-50'
                       }`}
                     >
@@ -876,7 +882,7 @@ export default function CashierPage() {
               </div>
 
               {/* Залишок в касі */}
-              <div className="bg-white px-3 py-2 w-full sm:w-1/2 border-t sm:border-t-0 sm:border-l border-gray-200">
+              <div className="bg-white px-3 py-2 w-full sm:w-1/2 lg:w-full desk:w-1/2 border-t sm:border-t-0 sm:border-l lg:border-t lg:border-l-0 desk:border-t-0 desk:border-l border-gray-200">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold uppercase tracking-wider mb-1">
                   <span className="flex-1 text-gray-900">Залишок в касі</span>
                   <button
@@ -888,14 +894,14 @@ export default function CashierPage() {
                 </div>
                 <div className="divide-y divide-gray-100">
                   {currentBalance['UAH'] !== undefined && (
-                    <div className="flex items-center py-1 px-1">
+                    <div className="flex items-center py-1 sm:py-0.5 lg:py-1 px-1">
                       <span className="text-lg w-7 text-center"><Flag currency="UAH" /></span>
                       <span className="font-bold text-lg flex-1 text-gray-800">UAH</span>
                       <span className="text-xl font-bold text-blue-800">{fmtMoney(currentBalance['UAH'])}</span>
                     </div>
                   )}
                   {Object.entries(currentBalance).filter(([c]) => c !== 'UAH').map(([cur, amt]) => (
-                    <div key={cur} className="flex items-center py-1 px-1">
+                    <div key={cur} className="flex items-center py-1 sm:py-0.5 lg:py-1 px-1">
                       <span className="text-lg w-7 text-center"><Flag currency={cur} /></span>
                       <span className="font-bold text-lg flex-1 text-gray-800">{cur}</span>
                       <span className={`text-xl font-bold ${Number(amt) < 0 ? 'text-red-600' : 'text-blue-800'}`}>{fmtMoney(amt)}</span>
@@ -922,6 +928,7 @@ export default function CashierPage() {
             </div>
 
             {/* Нова операція */}
+            <div className="lg:flex-1 lg:min-w-0 lg:overflow-y-auto desk:flex-none desk:overflow-visible">
             <OperationForm
               shiftId={shift.id}
               rates={rates}
@@ -942,6 +949,7 @@ export default function CashierPage() {
                 setMobileView('list'); // після збереження — показати список
               }}
             />
+            </div>
           </div>
         </div>
       )}
@@ -1192,6 +1200,7 @@ function CashMovementModal({
   const [error, setError] = useState('');
   // Сторно помилкового руху (id рядка, який зараз скасовується).
   const [stornoId, setStornoId] = useState<number | null>(null);
+  const isAdmin = useAuth().user?.role === 'ADMIN';
   // Баланс карти — показуємо касиру лише якщо ввімкнено в налаштуваннях і обрано «Карта».
   const [bankBalances, setBankBalances] = useState<Record<string, number> | null>(null);
   // Карта може бути вимкнена адміном — тоді джерела «Карта» узагалі немає.
@@ -1232,7 +1241,7 @@ function CashMovementModal({
       .catch(() => {});
 
     api.get('/settings/cashier-see-bank').then(({ data }) => {
-      if (data.enabled) {
+      if (data.enabled || isAdmin) {
         api.get('/cash-bank').then(({ data: b }) => {
           const map: Record<string, number> = {};
           for (const c of b.currencies) map[c.currency] = c.amount;

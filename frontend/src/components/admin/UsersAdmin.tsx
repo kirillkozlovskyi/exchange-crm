@@ -228,8 +228,8 @@ export default function UsersAdmin() {
                     </button>
                   ) : (
                   <div className="flex gap-1">
-                    <button onClick={() => handleEdit(u)} className="text-blue-600 text-xs hover:underline">✎</button>
-                    <button onClick={() => setConfirmUser(u)} className="text-red-500 text-xs hover:underline ml-1">✕</button>
+                    <button onClick={() => handleEdit(u)} className="text-blue-600 text-xs touch:text-base touch:p-2 hover:underline">✎</button>
+                    <button onClick={() => setConfirmUser(u)} className="text-red-500 text-xs touch:text-base touch:p-2 hover:underline ml-1">✕</button>
                   </div>
                   )}
                 </td>

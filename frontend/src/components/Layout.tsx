@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Outlet, NavLink, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useShiftHeader } from '../context/ShiftHeaderContext';
 import { format } from 'date-fns';
@@ -9,6 +9,7 @@ import InstallPWA from './InstallPWA';
 export default function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { info, actions } = useShiftHeader();
 
   const [cashOpen, setCashOpen] = useState(false);
@@ -35,20 +36,27 @@ export default function Layout() {
 
   return (
     <div className="h-full flex flex-col">
-      <header className="bg-blue-700 text-white px-6 py-3 flex items-center justify-between shadow">
-        <div className="flex items-center gap-4 min-w-0">
-          {user?.role === 'ADMIN' ? (
+      <header className="bg-blue-700 text-white px-4 xl:px-6 py-3 touch:py-2 flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-2 shadow">
+        <div className="flex items-center gap-4 min-w-0 mr-auto">
+          {user?.role === 'ADMIN' && (
             <NavLink to="/admin" className={({ isActive }) =>
-              `text-sm px-3 py-1 rounded flex-shrink-0 ${isActive ? 'bg-blue-900' : 'hover:bg-blue-600'}`
+              `text-sm px-3 py-1 touch:py-2 rounded flex-shrink-0 ${isActive ? 'bg-blue-900' : 'hover:bg-blue-600'}`
             }>
               Адмін панель
+            </NavLink>
+          )}
+          {/* Адмін теж може працювати за касою: з адмінки — посилання «Каса»,
+              на самій касі — той самий бейдж, що й у касира. */}
+          {user?.role === 'ADMIN' && pathname !== '/cashier' ? (
+            <NavLink to="/cashier" className="text-sm px-3 py-1 touch:py-2 rounded flex-shrink-0 hover:bg-blue-600">
+              Каса
             </NavLink>
           ) : (
             /* Бейдж «Каса» — клік відкриває дропдаун з інформацією про касу */
             <div className="relative flex-shrink-0" ref={cashRef}>
               <button
                 onClick={() => setCashOpen((o) => !o)}
-                className={`text-sm px-3 py-1 rounded flex items-center gap-1.5 transition max-w-[220px] ${cashOpen ? 'bg-blue-900' : 'hover:bg-blue-600'}`}
+                className={`text-sm px-3 py-1 touch:py-2 rounded flex items-center gap-1.5 transition max-w-[220px] ${cashOpen ? 'bg-blue-900' : 'hover:bg-blue-600'}`}
               >
                 <span className="truncate font-medium">
                   {info?.pointName || info?.deskName || 'Робоче місце'}
@@ -89,9 +97,16 @@ export default function Layout() {
           )}
         </div>
 
-        <div className="flex items-center gap-3 text-sm">
-          {actions && <div className="flex items-center gap-2">{actions}</div>}
-          <span className="hidden md:inline"><InstallPWA variant="link" /></span>
+        {/* Кнопки каси: до xl (планшет) в один рядок із назвою каси не влазять —
+            ідуть окремим рядком на всю ширину, щоб не налазити одна на одну. */}
+        {actions && (
+          <div className="order-last w-full flex flex-wrap items-center gap-2 [&>button]:whitespace-nowrap [&>button]:flex-1 touch:[&>button]:min-h-[42px] xl:order-none xl:w-auto xl:flex-nowrap xl:[&>button]:flex-none">
+            {actions}
+          </div>
+        )}
+
+        <div className="flex items-center gap-3 text-sm flex-shrink-0">
+          <span className={`hidden ${actions ? '2xl:inline' : 'md:inline'}`}><InstallPWA variant="link" /></span>
           {/* Дзвіночок для ВСІХ ролей: касири теж отримують сповіщення
               (передачі, зміна курсу), і раніше їм не було де їх подивитись. */}
           {user && <NotificationBell />}
@@ -104,7 +119,7 @@ export default function Layout() {
           >
             👤 {user?.name}
           </NavLink>
-          <button onClick={handleLogout} className="bg-blue-900 hover:bg-blue-800 px-3 py-1 rounded">
+          <button onClick={handleLogout} className="bg-blue-900 hover:bg-blue-800 px-3 py-1 touch:py-2 rounded">
             Вийти
           </button>
         </div>

@@ -18,7 +18,9 @@ export default function InstallPWA({ variant = 'card' }: { variant?: 'card' | 'l
   const [installed, setInstalled] = useState(isStandalone());
   const [showHelp, setShowHelp] = useState(false);
 
-  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  // iPad видає себе за Mac — відрізняємо за сенсорним екраном
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent)
+    || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
   useEffect(() => {
     const onPrompt = (e: Event) => { e.preventDefault(); setDeferred(e as BIPEvent); };
@@ -63,7 +65,7 @@ export default function InstallPWA({ variant = 'card' }: { variant?: 'card' | 'l
             {isIOS ? (
               <ol className="text-sm text-gray-700 space-y-2 list-decimal list-inside">
                 <li>Відкрийте сайт у <b>Safari</b>.</li>
-                <li>Натисніть кнопку <b>Поділитися</b> <span className="inline-block">⬆️</span> (внизу екрана).</li>
+                <li>Натисніть кнопку <b>Поділитися</b> <span className="inline-block">⬆️</span> (внизу екрана, на iPad — вгорі).</li>
                 <li>Виберіть <b>«На екран “Домівка”»</b> (Add to Home Screen).</li>
                 <li>Натисніть <b>«Додати»</b> — іконка зʼявиться на екрані.</li>
               </ol>

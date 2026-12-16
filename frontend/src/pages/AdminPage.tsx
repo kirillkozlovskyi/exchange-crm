@@ -115,12 +115,12 @@ export default function AdminPage() {
 
   return (
     <div className="flex-1 min-h-0 flex">
-      {/* Сайдбар */}
-      <aside className="w-52 flex-shrink-0 bg-white border-r border-gray-200 overflow-y-auto py-3">
+      {/* Сайдбар. До lg (планшет вертикально) — вузький: іконка, під нею підпис */}
+      <aside className="w-[5.5rem] lg:w-52 flex-shrink-0 bg-white border-r border-gray-200 overflow-y-auto py-3">
         {NAV.map((group, gi) => (
-          <div key={gi} className={gi > 0 ? 'mt-4' : ''}>
+          <div key={gi} className={gi > 0 ? 'mt-2 pt-2 border-t border-gray-100 lg:mt-4 lg:pt-0 lg:border-t-0' : ''}>
             {group.header && (
-              <div className="px-4 pb-1 text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
+              <div className="hidden lg:block px-4 pb-1 text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
                 {group.header}
               </div>
             )}
@@ -128,13 +128,13 @@ export default function AdminPage() {
               <button
                 key={item.key}
                 onClick={() => select(item.key)}
-                className={`w-full flex items-center gap-2.5 px-4 py-2 text-sm font-medium transition text-left ${
+                className={`w-full flex flex-col lg:flex-row items-center gap-0.5 lg:gap-2.5 px-1 lg:px-4 py-1.5 lg:py-2 touch:lg:py-2.5 text-[11px] leading-tight lg:text-sm font-medium transition text-center lg:text-left ${
                   tab === item.key
                     ? 'bg-blue-50 text-blue-700 border-r-2 border-blue-700'
                     : 'text-gray-700 hover:bg-gray-50'
                 }`}
               >
-                <span className="w-5 text-center">{item.icon}</span>
+                <span className="w-5 text-center text-base lg:text-sm">{item.icon}</span>
                 {item.label}
               </button>
             ))}
