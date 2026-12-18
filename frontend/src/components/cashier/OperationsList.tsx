@@ -229,7 +229,7 @@ function OpRow({
   const gotCell = flowCell(f.gotAmt, f.gotCur);
 
   return (
-    <tr className={`border-b border-gray-100 last:border-0 group ${op.cancelled ? 'opacity-50' : ''}`}>
+    <tr className={`border-b border-gray-100 last:border-0 group ${op.type === 'BUY' ? 'bg-green-50' : 'bg-red-50'} ${op.cancelled ? 'opacity-50' : ''}`}>
       <td className={`w-10 py-1.5 px-0.5 text-center whitespace-nowrap tabular-nums text-xs font-semibold ${numStr}`} title={`№ транзакції: ${op.number}`}>
         {op.cancelled ? (
           <span className="text-red-500 text-[10px] font-semibold" title={op.cancelNote || 'Сторно'}>СТОРНО</span>
@@ -290,7 +290,7 @@ function OpsBlock({
   title, ops, colorClass, fullHeight, hideTitle, gotFirst, seqMap, rates, onEdit, onStorno, onPrint, onProfit, canEdit, stornoWindowMin, now,
 }: {
   title: string; ops: Op[]; colorClass: string; fullHeight?: boolean; hideTitle?: boolean;
-  /** Купівля: спершу «Прийняв» (валюта від клієнта), потім «Видав». */
+  /** Купівля і Всі: спершу «Прийняв», потім «Видав». Продаж — навпаки. */
   gotFirst?: boolean;
   seqMap: Map<number, number>;
   rates: Rate[]; onEdit: (op: Op) => void; onStorno: (op: Op) => void; onPrint: (op: Op) => void;
@@ -424,7 +424,7 @@ export default function OperationsList({
   const [filterCurs, setFilterCurs] = useState<string[]>([]);
   const [stornoWindowMin, setStornoWindowMin] = useState<number>(5);
   const [now, setNow] = useState<number>(Date.now());
-  const [opTab, setOpTab] = useState<'buy' | 'sell'>('buy');
+  const [opTab, setOpTab] = useState<'all' | 'buy' | 'sell'>('all');
 
   const canEdit = user?.role === 'ADMIN';
 
@@ -526,8 +526,13 @@ export default function OperationsList({
               <h2 className="font-bold text-sm text-gray-800">Операції зміни</h2>
               <span className="text-xs text-gray-400">Всього: {ops.length}</span>
             </div>
-            {/* Таби Купівля / Продаж */}
+            {/* Таби Всі / Купівля / Продаж */}
             <div className="flex gap-1 mt-1.5 bg-gray-100 rounded p-0.5">
+              <button
+                onClick={() => setOpTab('all')}
+                className={`flex-1 py-1 touch:py-2 rounded text-sm font-semibold transition ${opTab === 'all' ? 'bg-white shadow text-gray-800' : 'text-gray-500'}`}>
+                Всі ({filteredOps.length})
+              </button>
               <button
                 onClick={() => setOpTab('buy')}
                 className={`flex-1 py-1 touch:py-2 rounded text-sm font-semibold transition ${opTab === 'buy' ? 'bg-white shadow text-green-700' : 'text-gray-500'}`}>
@@ -573,8 +578,8 @@ export default function OperationsList({
           <div className="flex flex-1 min-h-0">
             <OpsBlock
               title=""
-              ops={opTab === 'buy' ? clientBuyOps : clientSellOps}
-              gotFirst={opTab === 'buy'}
+              ops={opTab === 'all' ? filteredOps : opTab === 'buy' ? clientBuyOps : clientSellOps}
+              gotFirst={opTab !== 'sell'}
               colorClass=""
               fullHeight
               hideTitle
