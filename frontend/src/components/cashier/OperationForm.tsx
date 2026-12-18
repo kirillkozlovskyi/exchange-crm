@@ -393,16 +393,19 @@ export default function OperationForm({
     if (factor) setHSumAmt((conv / factor).toFixed(2));
   };
 
-  // Довідково (Продаж): скільки «Клієнт приніс» становить у валюті «Отримує».
-  // Каса приймає валюту клієнта за купівлею, видає за продажем; крос — за курсом угоди.
+  // Довідково (Продаж): скільки «Клієнт приніс» становить у валюті «Сума продажу»,
+  // тобто скільки валюти можна видати на принесене. Завжди за курсом угоди
+  // (з ручною правкою касира). Інша валюта клієнта спершу оцінюється у валюті
+  // «Отримує» за ринком (купівля її / продаж «Отримує») — як у розрахунку решти.
   const clientConv = (() => {
     const amt = parseFloat(clientAmt) || 0;
-    if (!amt || !rcvCur) return null;
-    if (clientCur === rcvCur) return amt;
-    if (clientCur !== 'UAH' && rcvCur !== 'UAH') return rateNum > 0 ? amt * rateNum : null;
+    if (!amt || !qtyCur) return null;
+    if (clientCur === qtyCur) return amt;
+    if (rateNum <= 0) return null;
+    if (clientCur === rcvCur) return amt / rateNum;
     const from = getBuyRate(clientCur);
     const to = getSellRate(rcvCur);
-    return from && to ? (amt * from) / to : null;
+    return from && to ? (amt * from) / to / rateNum : null;
   })();
 
   // ── Submit ────────────────────────────────────────────────────────────────
@@ -530,7 +533,7 @@ export default function OperationForm({
   const clientConvField = (
     <div className="sm:w-44 shrink-0 space-y-1">
       <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-        {rcvCur ? `Це в ${rcvCur}` : 'Перерахунок'}
+        {qtyCur ? `Це в ${qtyCur}` : 'Перерахунок'}
       </div>
       <div className={`flex items-center justify-end rounded px-2 py-1 font-bold text-xl border border-transparent bg-gray-100 ${
         clientConv === null ? 'text-gray-300' : 'text-gray-700'

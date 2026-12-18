@@ -197,9 +197,9 @@ export function printReceipt(op: Op, info: ReceiptInfo = {}) {
 }
 
 function OpRow({
-  op, seq, rates, onEdit, onStorno, onPrint, onProfit, canEdit, stornoWindowMin, now,
+  op, seq, rates, gotFirst, onEdit, onStorno, onPrint, onProfit, canEdit, stornoWindowMin, now,
 }: {
-  op: Op; seq: number; rates: Rate[]; onEdit: (op: Op) => void;
+  op: Op; seq: number; rates: Rate[]; gotFirst?: boolean; onEdit: (op: Op) => void;
   onStorno: (op: Op) => void; onPrint: (op: Op) => void; onProfit: (op: Op) => void; canEdit: boolean;
   stornoWindowMin: number; now: number;
 }) {
@@ -216,6 +216,17 @@ function OpRow({
     ? `${op.payCurrency}/${op.currency}`
     : `UAH/${op.type === 'SELL' ? op.currency : (op.payCurrency ?? op.currency)}`;
   const numStr = op.cancelled ? 'line-through text-gray-400' : 'text-gray-800';
+  // Валюта й сума — в одній клітинці: «🇺🇸 USD … 400.00».
+  const flowCell = (amt: number, cur: string) => (
+    <td className="py-1.5 px-1">
+      <div className="flex items-center justify-between gap-2">
+        <CurCell cur={cur} />
+        <span className={`whitespace-nowrap font-semibold tabular-nums ${numStr}`}>{fmtMoney(amt)}</span>
+      </div>
+    </td>
+  );
+  const gaveCell = flowCell(f.gaveAmt, f.gaveCur);
+  const gotCell = flowCell(f.gotAmt, f.gotCur);
 
   return (
     <tr className={`border-b border-gray-100 last:border-0 group ${op.cancelled ? 'opacity-50' : ''}`}>
@@ -239,10 +250,7 @@ function OpRow({
           </button>
         )}
       </td>
-      <td className={`py-1.5 px-1 text-right whitespace-nowrap font-semibold tabular-nums ${numStr}`}>{fmtMoney(f.gaveAmt)}</td>
-      <td className="py-1.5 px-1"><CurCell cur={f.gaveCur} /></td>
-      <td className={`py-1.5 px-1 text-right whitespace-nowrap font-semibold tabular-nums ${numStr}`}>{fmtMoney(f.gotAmt)}</td>
-      <td className="py-1.5 px-1"><CurCell cur={f.gotCur} /></td>
+      {gotFirst ? <>{gotCell}{gaveCell}</> : <>{gaveCell}{gotCell}</>}
       <td className={`py-1.5 px-1 text-right text-xs whitespace-nowrap font-medium ${isCustom ? 'text-orange-500' : 'text-gray-500'}`} title={ratePair}>
         {isCustom && '✱'}{opRate.toFixed(2)}
         {(op._count?.edits ?? 0) > 0 && (
@@ -279,24 +287,25 @@ function OpRow({
 }
 
 function OpsBlock({
-  title, ops, colorClass, fullHeight, hideTitle, seqMap, rates, onEdit, onStorno, onPrint, onProfit, canEdit, stornoWindowMin, now,
+  title, ops, colorClass, fullHeight, hideTitle, gotFirst, seqMap, rates, onEdit, onStorno, onPrint, onProfit, canEdit, stornoWindowMin, now,
 }: {
   title: string; ops: Op[]; colorClass: string; fullHeight?: boolean; hideTitle?: boolean;
+  /** Купівля: спершу «Прийняв» (валюта від клієнта), потім «Видав». */
+  gotFirst?: boolean;
   seqMap: Map<number, number>;
   rates: Rate[]; onEdit: (op: Op) => void; onStorno: (op: Op) => void; onPrint: (op: Op) => void;
   onProfit: (op: Op) => void;
   canEdit: boolean;
   stornoWindowMin: number; now: number;
 }) {
+  const gaveTh = <th className="py-1.5 px-1 text-center font-medium">Видав</th>;
+  const gotTh = <th className="py-1.5 px-1 text-center font-medium">Прийняв</th>;
   const head = (
     <thead className="sticky top-0 bg-white z-10">
       <tr className="text-[11px] text-gray-900 uppercase tracking-wide border-b">
         <th className="w-10 py-1.5 px-1 text-center font-medium text-[10px]">№</th>
         <th className="w-10 py-1.5 px-0.5 text-center font-medium text-[10px]">Чек</th>
-        <th className="py-1.5 px-1 text-right font-medium">Видав</th>
-        <th className="py-1.5 px-1 text-left font-medium">Валюта</th>
-        <th className="py-1.5 px-1 text-right font-medium">Прийняв</th>
-        <th className="py-1.5 px-1 text-left font-medium">Валюта</th>
+        {gotFirst ? <>{gotTh}{gaveTh}</> : <>{gaveTh}{gotTh}</>}
         <th className="py-1.5 px-1 text-right font-medium">Курс</th>
         <th className="py-1.5 px-1 text-right font-medium">Час</th>
         <th className="w-10 py-1.5 px-0.5 text-center font-medium text-[10px]">Дії</th>
@@ -320,7 +329,7 @@ function OpsBlock({
             <tbody>
               {ops.map((op) => (
                 <OpRow
-                  key={op.id} op={op} seq={seqMap.get(op.id) ?? 0} rates={rates}
+                  key={op.id} op={op} seq={seqMap.get(op.id) ?? 0} rates={rates} gotFirst={gotFirst}
                   onEdit={onEdit} onStorno={onStorno} onPrint={onPrint} onProfit={onProfit}
                   canEdit={canEdit}
                   stornoWindowMin={stornoWindowMin}
@@ -565,6 +574,7 @@ export default function OperationsList({
             <OpsBlock
               title=""
               ops={opTab === 'buy' ? clientBuyOps : clientSellOps}
+              gotFirst={opTab === 'buy'}
               colorClass=""
               fullHeight
               hideTitle
@@ -574,7 +584,7 @@ export default function OperationsList({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <OpsBlock title="🟢 Купівля" ops={clientBuyOps} colorClass="text-green-700" {...blockProps} />
+          <OpsBlock title="🟢 Купівля" ops={clientBuyOps} colorClass="text-green-700" gotFirst {...blockProps} />
           <OpsBlock title="🔴 Продаж"  ops={clientSellOps} colorClass="text-red-600"  {...blockProps} />
         </div>
       )}

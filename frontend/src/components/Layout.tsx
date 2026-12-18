@@ -36,8 +36,8 @@ export default function Layout() {
 
   return (
     <div className="h-full flex flex-col">
-      <header className="bg-blue-700 text-white px-4 xl:px-6 py-3 touch:py-2 flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-2 shadow">
-        <div className="flex items-center gap-4 min-w-0 mr-auto">
+      <header className="bg-blue-700 text-white px-4 xl:px-6 py-3 touch:py-2 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2 shadow">
+        <div className="flex items-center gap-4 lg:gap-2 xl:gap-4 min-w-0 mr-auto">
           {user?.role === 'ADMIN' && (
             <NavLink to="/admin" className={({ isActive }) =>
               `text-sm px-3 py-1 touch:py-2 rounded flex-shrink-0 ${isActive ? 'bg-blue-900' : 'hover:bg-blue-600'}`
@@ -53,10 +53,10 @@ export default function Layout() {
             </NavLink>
           ) : (
             /* Бейдж «Каса» — клік відкриває дропдаун з інформацією про касу */
-            <div className="relative flex-shrink-0" ref={cashRef}>
+            <div className="relative min-w-0 max-w-[220px]" ref={cashRef}>
               <button
                 onClick={() => setCashOpen((o) => !o)}
-                className={`text-sm px-3 py-1 touch:py-2 rounded flex items-center gap-1.5 transition max-w-[220px] ${cashOpen ? 'bg-blue-900' : 'hover:bg-blue-600'}`}
+                className={`text-sm px-3 py-1 touch:py-2 rounded flex items-center gap-1.5 transition max-w-full ${cashOpen ? 'bg-blue-900' : 'hover:bg-blue-600'}`}
               >
                 <span className="truncate font-medium">
                   {info?.pointName || info?.deskName || 'Робоче місце'}
@@ -97,10 +97,11 @@ export default function Layout() {
           )}
         </div>
 
-        {/* Кнопки каси: до xl (планшет) в один рядок із назвою каси не влазять —
-            ідуть окремим рядком на всю ширину, щоб не налазити одна на одну. */}
+        {/* Кнопки каси: до lg (телефон, планшет вертикально) окремим рядком на всю
+            ширину; від lg — в одному рядку з назвою каси, а до xl (планшет
+            горизонтально) компактніші, щоб усе влазило. */}
         {actions && (
-          <div className="order-last w-full flex flex-wrap items-center gap-2 [&>button]:whitespace-nowrap [&>button]:flex-1 touch:[&>button]:min-h-[42px] xl:order-none xl:w-auto xl:flex-nowrap xl:[&>button]:flex-none">
+          <div className="order-last w-full flex flex-wrap items-center gap-2 [&>button]:whitespace-nowrap [&>button]:flex-1 touch:[&>button]:min-h-[42px] lg:touch:[&>button]:min-h-[35px] lg:order-none lg:w-auto lg:flex-nowrap lg:gap-1.5 lg:[&>button]:flex-none lg:[&>button]:px-2 lg:[&>button]:text-[13px] xl:gap-2 xl:[&>button]:px-3 xl:[&>button]:text-sm">
             {actions}
           </div>
         )}
