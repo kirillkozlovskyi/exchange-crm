@@ -492,16 +492,24 @@ export default function OperationForm({
   const qtyWarn = sellNewFx ? balanceWarning : '';
   const rcvWarn = sellNewFx ? '' : balanceWarning;
 
-  // Швидкі суми — заповнюють вказане поле
+  // Швидкі суми — заповнюють вказане поле. Окремий ряд на всю ширину форми:
+  // рівні колонки, кнопки ділять ряд порівну (18 сум → 2 ряди по 9, на телефоні
+  // 3 по 6). Колонок не більше 10/6 — щоб «5000» влазило на планшеті й телефоні.
   const quickKeys = (current: string, onPick: (v: string) => void) =>
     quickAmounts.length > 0 ? (
-      <div className="flex flex-wrap gap-1 pt-0.5">
+      <div
+        className="grid gap-1 pt-0.5 grid-cols-[repeat(var(--qk-xs),minmax(0,1fr))] sm:grid-cols-[repeat(var(--qk),minmax(0,1fr))]"
+        style={{
+          '--qk': Math.min(10, Math.ceil(quickAmounts.length / 2)),
+          '--qk-xs': Math.min(6, Math.ceil(quickAmounts.length / 3)),
+        } as React.CSSProperties}
+      >
         {quickAmounts.map((v) => (
           <button
             key={v}
             type="button"
             onClick={() => onPick(String(v))}
-            className={`px-2.5 py-1 touch:px-3.5 touch:py-1.5 rounded text-base font-semibold border transition ${
+            className={`px-1 py-1 touch:py-1.5 rounded text-base font-semibold border transition ${
               Number(current) === v
                 ? 'bg-blue-600 text-white border-blue-600'
                 : 'bg-white text-gray-700 border-gray-300 hover:border-blue-400 hover:text-blue-700'
@@ -526,7 +534,6 @@ export default function OperationForm({
           placeholder="0" autoFocus={mode === 'BUY'}
         />
       </div>
-      {mode === 'BUY' && quickKeys(clientAmt, handleClientAmtChange)}
     </div>
   );
 
@@ -717,6 +724,9 @@ export default function OperationForm({
             {clientField}
             {rateField}
           </div>
+
+          {/* Ряд 2: швидкі суми → заповнюють «Клієнт приніс» */}
+          {quickKeys(clientAmt, handleClientAmtChange)}
 
           {/* Допоміжний розрахунок — приховано (display:none) */}
           <div className="hidden">{helpersBlock}</div>
