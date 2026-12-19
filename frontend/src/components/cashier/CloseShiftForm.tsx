@@ -263,7 +263,7 @@ export default function CloseShiftForm({
   // ТА передачі між касами (їх касир теж має бачити як рух — гроші фізично
   // прийшли/пішли, хоч у прибуток і не входять). Своп дає два рядки (обидва плеча).
   const movementRows = useMemo(() => {
-    type Row = { key: string; time?: string; label: string; badge: string; source: string; amount: number; currency: string; incoming: boolean };
+    type Row = { key: string; time?: string; label: string; badge: string; source: string; amount: number; currency: string; incoming: boolean; cancelled?: boolean };
     const rows: Row[] = [];
     for (const m of cashMovements) {
       const isIn = m.direction === 'IN';
@@ -272,8 +272,11 @@ export default function CloseShiftForm({
         time: m.createdAt,
         label: isIn ? 'Підкріплення' : 'Інкасація',
         badge: isIn ? 'bg-green-100 text-green-700' : 'bg-purple-100 text-purple-700',
-        source: [m.source, m.note].filter(Boolean).join(' · ') || '—',
+        source: [m.source, m.note, m.cancelled && 'скасовано'].filter(Boolean).join(' · ') || '—',
         amount: Number(m.amount), currency: m.currency, incoming: isIn,
+        // Сторно (зокрема адміном) — рядок лишається в журналі, але закреслений;
+        // у залишок не йде (cashMovementsDelta його пропускає).
+        cancelled: m.cancelled,
       });
     }
     const desk = deskId ?? -1;
@@ -1008,7 +1011,7 @@ export default function CloseShiftForm({
                   </thead>
                   <tbody>
                     {movementRows.map((r) => (
-                      <tr key={r.key} className="border-b last:border-0">
+                      <tr key={r.key} className={`border-b last:border-0 ${r.cancelled ? 'opacity-40 line-through' : ''}`}>
                         <td className="py-1.5 text-gray-400 text-xs">
                           {r.time ? format(new Date(r.time), 'HH:mm') : '—'}
                         </td>
