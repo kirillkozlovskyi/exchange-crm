@@ -156,7 +156,9 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
     const admins = await this.settings.getBotAdmins();
     const admin = admins.find((a) => a.tgId === tgId);
     if (/^\/(start|help)\b/i.test(text)) {
-      return admin || !isPrivate ? this.reply(chatId, this.helpText()) : this.clientWelcome(chatId);
+      if (!isPrivate) return this.reply(chatId, this.helpText());
+      // Адмін теж може бути клієнтом: інструкція з курсами + кнопка бонусів.
+      return admin ? this.reply(chatId, this.helpText(), await this.clientKeyboard(chatId)) : this.clientWelcome(chatId);
     }
     if (!admin) {
       // Звичайний текст від клієнта — підказка про бонуси; схоже на команду
@@ -223,6 +225,15 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
       '🎁 <b>Бонусна програма</b>\n\nЩоб бачити свої бонуси, поділіться номером телефону — тим, який ви називаєте в касі.',
       { keyboard: [[{ text: CONTACT_BTN, request_contact: true }]], resize_keyboard: true, one_time_keyboard: true },
     );
+  }
+
+  /** Кнопка під повідомленням: «Мій баланс», якщо номер уже привʼязаний, інакше «Поділитися номером». */
+  private async clientKeyboard(chatId: number) {
+    if (!(await this.settings.getBonusConfig()).enabled) return undefined;
+    const linked = await this.prisma.customer.findUnique({ where: { telegramChatId: String(chatId) } });
+    return linked
+      ? { keyboard: [[{ text: BALANCE_BTN }]], resize_keyboard: true }
+      : { keyboard: [[{ text: CONTACT_BTN, request_contact: true }]], resize_keyboard: true, one_time_keyboard: true };
   }
 
   private async handleContact(msg: any) {

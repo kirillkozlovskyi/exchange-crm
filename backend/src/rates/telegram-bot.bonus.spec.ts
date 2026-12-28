@@ -1,7 +1,7 @@
 import { TelegramBotService } from './telegram-bot.service';
 
 // Клієнтська частина бота: привʼязка за номером і баланс.
-function setup(customer: any = { id: 9, name: 'Іван', phone: '380671234567' }) {
+function setup(customer: any = { id: 9, name: 'Іван', phone: '380671234567' }, admins: any[] = []) {
   const prisma: any = {
     customer: {
       findUnique: jest.fn(({ where }: any) => Promise.resolve(
@@ -17,7 +17,7 @@ function setup(customer: any = { id: 9, name: 'Іван', phone: '380671234567' 
   };
   const settings = {
     getBonusConfig: jest.fn().mockResolvedValue({ enabled: true, mode: 'FIXED', value: 1, minOps: 10 }),
-    getBotAdmins: jest.fn().mockResolvedValue([]),
+    getBotAdmins: jest.fn().mockResolvedValue(admins),
   };
   const bot = new TelegramBotService(prisma, settings as any, {} as any);
   const api = jest.fn().mockResolvedValue({ data: {} });
@@ -74,5 +74,12 @@ describe('Telegram-бот — бонуси клієнта', () => {
     const { bot, sent } = setup(null);
     await bot.handle({ chat: { id: 500, type: 'private' }, from: { id: 77 }, text: 'Т2\nUSD 44.50 45.10' });
     expect(sent()[0].text).toContain('Немає доступу');
+  });
+
+  it('адмін на /start: інструкція з курсами + кнопка «Поділитися номером» (власник теж клієнт)', async () => {
+    const { bot, sent } = setup(null, [{ tgId: 77, userId: 1 }]);
+    await bot.handle({ chat: { id: 500, type: 'private' }, from: { id: 77 }, text: '/start' });
+    expect(sent()[0].text).toContain('Бот зміни курсів');
+    expect(sent()[0].reply_markup.keyboard[0][0].request_contact).toBe(true);
   });
 });
