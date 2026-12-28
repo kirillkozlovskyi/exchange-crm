@@ -75,61 +75,63 @@ function CashDeskRow({ desk, onUpdate }: { desk: any; onUpdate: () => void }) {
   );
 }
 
-// Рядок «підпис — значення — Ред.» для необов'язкових полів точки (шапка чека).
-// Порожнє значення зберігається як null і в чеку рядок не друкується.
-function PointField({
-  pointId, field, label, value, placeholder, empty, onUpdate,
-}: {
-  pointId: number;
-  field: 'address' | 'receiptName' | 'phone';
-  label: string;
-  value: string;
-  placeholder: string;
-  empty: string;
-  onUpdate: () => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-  const [saving, setSaving] = useState(false);
+// Поля шапки чека точки: назва для друку, адреса, телефон. Порожнє значення
+// зберігається як null — у чеку рядок не друкується.
+const RECEIPT_FIELDS = [
+  { field: 'receiptName', label: '🧾 Назва в чеку', placeholder: 'Обмін валют «Курсок»', empty: 'не вказано — друкується назва точки' },
+  { field: 'address', label: '📍 Адреса', placeholder: 'вул. Хрещатик, 1, Київ', empty: 'не вказано — рядок у чеку не друкується' },
+  { field: 'phone', label: '☎️ Телефон', placeholder: '+380 67 123 45 67', empty: 'не вказано — рядок у чеку не друкується' },
+] as const;
+type ReceiptField = (typeof RECEIPT_FIELDS)[number]['field'];
 
-  const cancel = () => { setEditing(false); setDraft(value); };
+function ReceiptFieldsModal({ point, onClose, onSaved }: { point: any; onClose: () => void; onSaved: () => void }) {
+  const [draft, setDraft] = useState<Record<ReceiptField, string>>({
+    receiptName: point.receiptName ?? '', address: point.address ?? '', phone: point.phone ?? '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
   const save = async () => {
-    setSaving(true);
+    setSaving(true); setError('');
     try {
-      await api.patch(`/exchange-points/${pointId}`, { [field]: draft.trim() });
-      setEditing(false);
-      onUpdate();
+      await api.patch(`/exchange-points/${point.id}`, {
+        receiptName: draft.receiptName.trim(), address: draft.address.trim(), phone: draft.phone.trim(),
+      });
+      onSaved();
+      onClose();
     } catch (err: any) {
-      alert(err.response?.data?.message ?? 'Помилка');
+      setError(err.response?.data?.message ?? 'Не вдалося зберегти');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="flex items-center gap-2">
-      <span className="text-xs text-gray-500 flex-shrink-0 w-28">{label}</span>
-      {editing ? (
-        <>
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={placeholder}
-            autoFocus
-            onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel(); }}
-            className="border rounded px-2 py-1 text-sm flex-1 focus:outline-none focus:ring-2 focus:ring-blue-300"
-          />
-          <button onClick={save} disabled={saving} className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded hover:bg-green-200 disabled:opacity-50">Зберегти</button>
-          <button onClick={cancel} className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded hover:bg-gray-200">✕</button>
-        </>
-      ) : (
-        <>
-          <span className={`flex-1 text-sm ${value ? 'text-gray-700' : 'text-gray-400 italic'}`}>
-            {value || empty}
-          </span>
-          <button onClick={() => { setDraft(value); setEditing(true); }} className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded hover:bg-gray-200">Ред.</button>
-        </>
-      )}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === 'Escape') onClose(); if (e.key === 'Enter') { e.preventDefault(); void save(); } }}>
+        <div>
+          <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Шапка чека</div>
+          <div className="text-lg font-bold text-gray-800">{point.name}</div>
+        </div>
+        {RECEIPT_FIELDS.map((f, i) => (
+          <label key={f.field} className="block space-y-1">
+            <span className="text-sm text-gray-600">{f.label}</span>
+            <input value={draft[f.field]} onChange={(e) => setDraft({ ...draft, [f.field]: e.target.value })}
+              placeholder={f.placeholder} autoFocus={i === 0}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300" />
+          </label>
+        ))}
+        <p className="text-xs text-gray-400">Порожнє поле — рядок у чеку не друкується (замість назви — назва точки).</p>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        <div className="grid grid-cols-2 gap-3">
+          <button type="button" onClick={onClose} className="py-2 rounded-lg border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50">Скасувати</button>
+          <button type="button" onClick={() => void save()} disabled={saving}
+            className="py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50">
+            {saving ? 'Збереження…' : 'Зберегти'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -148,6 +150,7 @@ function PointCard({ point, onUpdate }: { point: any; onUpdate: () => void }) {
   const [newDeskName, setNewDeskName] = useState('');
   const [addingDesk, setAddingDesk] = useState(false);
   const [open, setOpen] = useState(true);
+  const [editingReceipt, setEditingReceipt] = useState(false);
 
   // Редагування назви точки
   const [editingName, setEditingName] = useState(false);
@@ -254,35 +257,24 @@ function PointCard({ point, onUpdate }: { point: any; onUpdate: () => void }) {
       {open && (
         <div className="px-4 pb-4 pt-2">
           {/* Шапка чека: назва для друку, адреса, телефон. Порожні поля в чек не йдуть. */}
-          <div className="mb-3 pb-3 border-b space-y-2">
-            <PointField
-              pointId={point.id}
-              field="receiptName"
-              label="🧾 Назва в чеку:"
-              value={point.receiptName ?? ''}
-              placeholder="Обмін валют «Курсок»"
-              empty="не вказано — друкується назва точки"
-              onUpdate={onUpdate}
-            />
-            <PointField
-              pointId={point.id}
-              field="address"
-              label="📍 Адреса:"
-              value={point.address ?? ''}
-              placeholder="вул. Хрещатик, 1, Київ"
-              empty="не вказано — рядок у чеку не друкується"
-              onUpdate={onUpdate}
-            />
-            <PointField
-              pointId={point.id}
-              field="phone"
-              label="☎️ Телефон:"
-              value={point.phone ?? ''}
-              placeholder="+380 67 123 45 67"
-              empty="не вказано — рядок у чеку не друкується"
-              onUpdate={onUpdate}
-            />
+          <div className="mb-3 pb-3 border-b flex items-start gap-2">
+            <div className="flex-1 space-y-2">
+              {RECEIPT_FIELDS.map((f) => {
+                const v = (point[f.field] ?? '') as string;
+                return (
+                  <div key={f.field} className="flex items-center gap-2">
+                    <span className="text-xs text-gray-500 flex-shrink-0 w-28">{f.label}:</span>
+                    <span className={`flex-1 text-sm ${v ? 'text-gray-700' : 'text-gray-400 italic'}`}>{v || f.empty}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <button onClick={() => setEditingReceipt(true)} title="Редагувати шапку чека"
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-blue-600 transition">
+              ✏️
+            </button>
           </div>
+          {editingReceipt && <ReceiptFieldsModal point={point} onClose={() => setEditingReceipt(false)} onSaved={onUpdate} />}
 
           {/* Список кас */}
           {desks.length === 0
