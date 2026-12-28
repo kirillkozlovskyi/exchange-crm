@@ -21,6 +21,7 @@ import { UsdtModule } from './usdt/usdt.module';
 import { CashBankModule } from './cash-bank/cash-bank.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { ProfitModule } from './profit/profit.module';
+import { CustomersModule } from './customers/customers.module';
 import { SeedService } from './seed.service';
 
 @Module({
@@ -45,6 +46,7 @@ import { SeedService } from './seed.service';
     UsdtModule,
     CashBankModule,
     ExpensesModule,
+    CustomersModule,
     ProfitModule,
     MaintenanceModule,
   ],

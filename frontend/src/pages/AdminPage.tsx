@@ -16,10 +16,11 @@ import ExchangePointsAdmin from '../components/admin/ExchangePointsAdmin';
 import UsersAdmin from '../components/admin/UsersAdmin';
 import ExpensesAdmin from '../components/admin/ExpensesAdmin';
 import RateCardAdmin from '../components/admin/RateCardAdmin';
+import CustomersAdmin from '../components/admin/CustomersAdmin';
 
 type Tab =
   | 'overview' | 'rates' | 'bank'
-  | 'finance' | 'expenses' | 'shiftlog' | 'operations' | 'usdt' | 'transfers' | 'cashmovements' | 'reconciliations'
+  | 'finance' | 'expenses' | 'customers' | 'shiftlog' | 'operations' | 'usdt' | 'transfers' | 'cashmovements' | 'reconciliations'
   | 'set-currencies' | 'set-points' | 'set-users' | 'set-operations' | 'set-notifications'
   | 'set-ratecard';
 
@@ -40,6 +41,7 @@ const NAV: { header?: string; items: { key: Tab; icon: string; label: string }[]
     items: [
       { key: 'finance', icon: '💰', label: 'Фінанси' },
       { key: 'expenses', icon: '🧮', label: 'Витрати' },
+      { key: 'customers', icon: '🎁', label: 'Бонуси клієнтів' },
       { key: 'shiftlog', icon: '📋', label: 'Зміни' },
       { key: 'operations', icon: '🔄', label: 'Операції' },
       { key: 'usdt', icon: '₮', label: 'USDT' },
@@ -67,6 +69,7 @@ const PAGES: Record<Tab, () => JSX.Element> = {
   bank: () => <CashBankAdmin />,
   finance: () => <FinanceAdmin />,
   expenses: () => <ExpensesAdmin />,
+  customers: () => <CustomersAdmin />,
   shiftlog: () => <ShiftsAdmin />,
   operations: () => <OperationsAdmin />,
   usdt: () => <UsdtAdmin />,

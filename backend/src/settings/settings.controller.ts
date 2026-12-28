@@ -97,6 +97,33 @@ export class SettingsController {
     return this.settingsService.setLargeOpUah(body.amount).then(() => ({ amount: body.amount }));
   }
 
+  // Читати може і касир (форма операції показує, скільки бонусу нарахується).
+  @Get('bonus')
+  getBonus() {
+    return this.settingsService.getBonusConfig();
+  }
+
+  @Put('bonus')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  setBonus(@Body() body: { enabled?: boolean; mode?: 'FIXED' | 'PERCENT'; value?: number; minOps?: number }) {
+    return this.settingsService.setBonusConfig(body);
+  }
+
+  @Get('bonus-notify')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  getBonusNotify() {
+    return this.settingsService.getBonusNotifyConfig();
+  }
+
+  @Put('bonus-notify')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN')
+  setBonusNotify(@Body() body: Partial<{ enabled: boolean; showName: boolean; showOperation: boolean; showBonus: boolean; showTime: boolean }>) {
+    return this.settingsService.setBonusNotifyConfig(body);
+  }
+
   @Get('cashier-see-bank')
   getCashierSeeBank() {
     return this.settingsService.getCashierCanSeeBank().then((enabled) => ({ enabled }));

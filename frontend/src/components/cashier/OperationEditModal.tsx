@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import api from '../../api/axios';
-import { fmtNum } from '../../lib/format';
+import { fmtNum, fmtMoney } from '../../lib/format';
+import CustomerPicker, { type Customer } from './CustomerPicker';
+import BonusPayoutBox from './BonusPayout';
 
 type Op = {
   id: number;
@@ -12,22 +14,42 @@ type Op = {
   totalUah: string | number;
   payCurrency?: string;
   payAmount?: string | number;
+  customerId?: number | null;
+  bonusAmount?: string | number;
 };
 
 export default function OperationEditModal({
   op,
   onClose,
   onSaved,
+  customerOnly = false,
+  shiftId,
 }: {
   op: Op;
   onClose: () => void;
   onSaved: () => void;
+  // Касир: лише клієнт бонусної програми (сума й курс — тільки адміну).
+  customerOnly?: boolean;
+  // Зміна, з каси якої видається кешбек (відкрита зміна цієї операції).
+  shiftId?: number;
 }) {
   const [amount, setAmount] = useState(Number(op.amount).toFixed(2));
   const [rate, setRate] = useState(Number(op.rate).toFixed(2));
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Клієнт операції: підтягуємо поточного (з балансом), щоб показати в пікері.
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [customerLoaded, setCustomerLoaded] = useState(!op.customerId);
+  useEffect(() => {
+    if (!op.customerId) return;
+    api.get(`/customers/${op.customerId}`)
+      .then(({ data }) => setCustomer(data))
+      .catch(() => {})
+      .finally(() => setCustomerLoaded(true));
+  }, [op.customerId]);
+  const customerChanged = customerLoaded && (customer?.id ?? null) !== (op.customerId ?? null);
 
   const amountNum = parseFloat(amount) || 0;
   const rateNum = parseFloat(rate) || 0;
@@ -36,11 +58,16 @@ export default function OperationEditModal({
   const isCross = op.type === 'EXCHANGE' && op.payCurrency;
 
   const handleSave = async () => {
-    if (!amountNum || !rateNum) return;
+    if (!customerOnly && (!amountNum || !rateNum)) return;
     setLoading(true);
     setError('');
     try {
-      await api.patch(`/operations/${op.id}`, { amount: amountNum, rate: rateNum, note });
+      const customerId = customerChanged ? (customer?.id ?? null) : undefined;
+      if (customerOnly) {
+        if (customerChanged) await api.patch(`/operations/${op.id}/customer`, { customerId });
+      } else {
+        await api.patch(`/operations/${op.id}`, { amount: amountNum, rate: rateNum, note, customerId });
+      }
       onSaved();
       onClose();
     } catch (e: any) {
@@ -56,7 +83,7 @@ export default function OperationEditModal({
 
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Редагування операції</div>
+            <div className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{customerOnly ? 'Клієнт операції' : 'Редагування операції'}</div>
             <div className="font-bold text-gray-800 mt-0.5">#{op.number}</div>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">×</button>
@@ -73,8 +100,24 @@ export default function OperationEditModal({
           }
         </div>
 
+        {/* Клієнт бонусної програми (касиру — єдине, що можна змінити) */}
+        <div className="space-y-1">
+          <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Клієнт</label>
+          {customerLoaded
+            ? <CustomerPicker value={customer} onChange={setCustomer} label="Клієнт" />
+            : <div className="text-sm text-gray-400">Завантаження…</div>}
+          {Number(op.bonusAmount) > 0 && (
+            <div className="text-xs text-gray-500">Нараховано бонус за операцію: {fmtMoney(op.bonusAmount ?? 0)} ₴</div>
+          )}
+        </div>
+
+        {customer && shiftId && (
+          <BonusPayoutBox customer={customer} shiftId={shiftId} note={`Кешбек за операцію #${op.number}`}
+            onPaid={(c) => { setCustomer(c); onSaved(); }} />
+        )}
+
         {/* Поля редагування */}
-        <div className="space-y-3">
+        {!customerOnly && <div className="space-y-3">
           <div className="space-y-1">
             <label className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
               Кількість ({op.currency})
@@ -111,7 +154,7 @@ export default function OperationEditModal({
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
             />
           </div>
-        </div>
+        </div>}
 
         {error && <p className="text-red-500 text-sm">{error}</p>}
 
@@ -120,7 +163,7 @@ export default function OperationEditModal({
             className="flex-1 py-2 rounded-lg border border-gray-300 text-gray-700 font-medium text-sm hover:bg-gray-50 transition">
             Скасувати
           </button>
-          <button onClick={handleSave} disabled={loading || !amountNum || !rateNum}
+          <button onClick={handleSave} disabled={loading || (customerOnly ? !customerChanged : !amountNum || !rateNum)}
             className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm disabled:opacity-50 transition">
             {loading ? 'Збереження...' : 'Зберегти'}
           </button>

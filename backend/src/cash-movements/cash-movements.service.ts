@@ -7,6 +7,7 @@ import { CashBankService } from '../cash-bank/cash-bank.service';
 import { SettingsService } from '../settings/settings.service';
 import { ProfitService } from '../profit/profit.service';
 import { valueCash } from '../common/cash-value.util';
+import { getCustomerBalance, opsLeftToPayout } from '../customers/bonus';
 
 type Direction = 'IN' | 'OUT';
 
@@ -49,6 +50,9 @@ export class CashMovementsService {
       // Джерело «Дохід» у підкріпленні: плата за послугу (перевірка валюти) —
       // готівка приходить без зустрічної видачі, тож уся сума йде в прибуток.
       incomeCategory?: string;
+      // Видача бонусу клієнту: лише разом із «Кешбек» і лише в гривні;
+      // сума не може перевищувати його бонусний баланс.
+      customerId?: number | null;
     },
     userId: number,
   ) {
@@ -73,6 +77,14 @@ export class CashMovementsService {
     if (incomeCategory) {
       if (direction !== 'IN')
         throw new BadRequestException('Дохід можливий лише разом з підкріпленням (IN)');
+    }
+
+    const customerId = dto.customerId ? Number(dto.customerId) : null;
+    if (customerId) {
+      if (direction !== 'OUT' || expenseCategory !== 'Кешбек')
+        throw new BadRequestException('Бонус клієнту видається лише інкасацією «Кешбек»');
+      if (dto.currency !== 'UAH')
+        throw new BadRequestException('Бонус видається лише в гривні');
     }
 
     const shift = await this.prisma.shift.findUnique({
@@ -109,6 +121,24 @@ export class CashMovementsService {
     // транзакція: якщо щось впаде (напр., гонка нумерації), усе відкотиться
     // разом, і каса/фінанси не розʼїдуться.
     return this.prisma.$transaction(async (tx) => {
+      if (customerId) {
+        // Блокуємо рядок клієнта: дві одночасні видачі не мають обидві пройти
+        // перевірку балансу й видати більше, ніж нараховано.
+        const locked = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM "Customer" WHERE id = ${customerId} FOR UPDATE`;
+        if (!locked.length) throw new BadRequestException('Клієнта не знайдено');
+        const { balance, opsSincePayout } = await getCustomerBalance(tx, customerId);
+        const cfg = await this.settings.getBonusConfig();
+        const left = opsLeftToPayout(cfg, opsSincePayout);
+        if (left > 0)
+          throw new BadRequestException(
+            `Кешбек можна видати після ${cfg.minOps} операцій: у клієнта ${opsSincePayout}, ще ${left}`,
+          );
+        if (amount > balance + 0.004)
+          throw new BadRequestException(
+            `Бонусний баланс клієнта ${balance.toFixed(2)} ₴ — не можна видати ${amount.toFixed(2)} ₴`,
+          );
+      }
+
       if (counterparty === 'BANK') {
         await this.cashBank.applyForCashMovement(
           {
@@ -175,6 +205,7 @@ export class CashMovementsService {
           shiftId: shift.id,
           cashDeskId: shift.cashDeskId,
           createdById: userId,
+          customerId,
         },
         include: { createdBy: { select: { name: true } } },
       });

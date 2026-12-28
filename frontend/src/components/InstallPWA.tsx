@@ -13,7 +13,7 @@ function isStandalone() {
   );
 }
 
-export default function InstallPWA({ variant = 'card' }: { variant?: 'card' | 'link' }) {
+export default function InstallPWA({ variant = 'card' }: { variant?: 'card' | 'link' | 'icon' }) {
   const [deferred, setDeferred] = useState<BIPEvent | null>(null);
   const [installed, setInstalled] = useState(isStandalone());
   const [showHelp, setShowHelp] = useState(false);
@@ -52,7 +52,17 @@ export default function InstallPWA({ variant = 'card' }: { variant?: 'card' | 'l
 
   return (
     <>
-      <button onClick={click} className={btnCls}>📲 Встановити застосунок</button>
+      {variant === 'icon' ? (
+        /* Шапка: лише іконка, підпис — у тултіпі при наведенні. */
+        <button onClick={click} title="Встановити застосунок" aria-label="Встановити застосунок"
+          className="p-1 touch:p-2 rounded text-white/90 hover:text-white hover:bg-blue-600 flex items-center">
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 19h14" />
+          </svg>
+        </button>
+      ) : (
+        <button onClick={click} className={btnCls}>📲 Встановити застосунок</button>
+      )}
 
       {showHelp && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setShowHelp(false)}>

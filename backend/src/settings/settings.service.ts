@@ -1,6 +1,23 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RateCardConfig, DEFAULT_CARD_CONFIG, CardTheme, parseCardTheme } from '../telegram/rate-card';
+
+export interface BonusNotifyConfig {
+  enabled: boolean;
+  showName: boolean;
+  showOperation: boolean;
+  showBonus: boolean;
+  showTime: boolean;
+}
+
+export interface BonusConfig {
+  enabled: boolean;
+  mode: 'FIXED' | 'PERCENT';
+  value: number;
+  // Скільки операцій (наліпок) треба зібрати від останньої видачі, щоб
+  // забрати кешбек; 0 — без порогу.
+  minOps: number;
+}
 
 @Injectable()
 export class SettingsService {
@@ -237,6 +254,73 @@ export class SettingsService {
 
   async setLargeOpUah(amount: number): Promise<void> {
     await this.set('large_op_uah', String(Number(amount) || 0));
+  }
+
+  // Бонусна програма клієнтів: FIXED — фіксовані ₴ за операцію, PERCENT — %
+  // від ₴-обороту операції. Нарахування — знімок у Operation.bonusAmount.
+  async getBonusConfig(): Promise<BonusConfig> {
+    const v = await this.get('bonus_config');
+    const def: BonusConfig = { enabled: false, mode: 'FIXED', value: 0, minOps: 0 };
+    if (!v) return def;
+    try {
+      const p = JSON.parse(v);
+      const value = Number(p.value);
+      const minOps = Math.floor(Number(p.minOps));
+      return {
+        enabled: p.enabled === true,
+        mode: p.mode === 'PERCENT' ? 'PERCENT' : 'FIXED',
+        value: Number.isFinite(value) && value > 0 ? value : 0,
+        minOps: Number.isFinite(minOps) && minOps > 0 ? minOps : 0,
+      };
+    } catch {
+      return def;
+    }
+  }
+
+  async setBonusConfig(cfg: Partial<BonusConfig>): Promise<BonusConfig> {
+    const prev = await this.getBonusConfig();
+    const value = cfg.value !== undefined ? Number(cfg.value) : prev.value;
+    if (!Number.isFinite(value) || value < 0)
+      throw new BadRequestException('Розмір бонусу має бути невідʼємним числом');
+    const minOps = cfg.minOps !== undefined ? Math.floor(Number(cfg.minOps)) : prev.minOps;
+    if (!Number.isFinite(minOps) || minOps < 0)
+      throw new BadRequestException('Кількість операцій для видачі має бути цілим числом ≥ 0');
+    const next: BonusConfig = {
+      enabled: cfg.enabled !== undefined ? cfg.enabled === true : prev.enabled,
+      mode: cfg.mode ? (cfg.mode === 'PERCENT' ? 'PERCENT' : 'FIXED') : prev.mode,
+      value,
+      minOps,
+    };
+    await this.set('bonus_config', JSON.stringify(next));
+    return next;
+  }
+
+  // Повідомлення клієнту в Telegram після операції: що саме показувати.
+  async getBonusNotifyConfig(): Promise<BonusNotifyConfig> {
+    const def: BonusNotifyConfig = { enabled: false, showName: true, showOperation: true, showBonus: true, showTime: true };
+    const v = await this.get('bonus_notify_config');
+    if (!v) return def;
+    try {
+      const p = JSON.parse(v);
+      return {
+        enabled: p.enabled === true,
+        showName: p.showName !== false,
+        showOperation: p.showOperation !== false,
+        showBonus: p.showBonus !== false,
+        showTime: p.showTime !== false,
+      };
+    } catch {
+      return def;
+    }
+  }
+
+  async setBonusNotifyConfig(cfg: Partial<BonusNotifyConfig>): Promise<BonusNotifyConfig> {
+    const prev = await this.getBonusNotifyConfig();
+    const next: BonusNotifyConfig = { ...prev };
+    for (const k of ['enabled', 'showName', 'showOperation', 'showBonus', 'showTime'] as const)
+      if (cfg[k] !== undefined) next[k] = cfg[k] === true;
+    await this.set('bonus_notify_config', JSON.stringify(next));
+    return next;
   }
 
   // Чи бачить касир баланс глобального банку готівки (за замовчуванням — ні).

@@ -1,0 +1,72 @@
+import { BadRequestException } from '@nestjs/common';
+import type { BonusConfig } from '../settings/settings.service';
+
+// Чисті хелпери бонусної програми — спільні для CustomersService,
+// OperationsService і CashMovementsService (без DI, приймають prisma або tx).
+
+/**
+ * Нормалізація українського номера до 380XXXXXXXXX, щоб «067 123 45 67»,
+ * «+380671234567» і «80671234567» були одним клієнтом. Повертає null, якщо
+ * це не схоже на номер (тоді касир має виправити ввід).
+ */
+export function normalizePhone(raw: string | null | undefined): string | null {
+  const d = String(raw ?? '').replace(/\D/g, '');
+  if (/^380\d{9}$/.test(d)) return d;
+  if (/^80\d{9}$/.test(d)) return '3' + d;
+  if (/^0\d{9}$/.test(d)) return '38' + d;
+  return null;
+}
+
+/** Бонус ₴ за операцію за поточним правилом адміна (0, якщо програма вимкнена). */
+export function computeBonus(cfg: BonusConfig, totalUah: number): number {
+  if (!cfg.enabled || !(cfg.value > 0)) return 0;
+  const raw = cfg.mode === 'PERCENT' ? (Math.abs(totalUah) * cfg.value) / 100 : cfg.value;
+  return Math.round(raw * 100) / 100;
+}
+
+/**
+ * Нараховано / видано / баланс клієнта + лічильник «наліпок»: операцій від
+ * останньої видачі (до першої видачі — разом із наліпками паперової картки).
+ * Скасовані документи не рахуються — сторно видачі повертає лічильник назад.
+ */
+export async function getCustomerBalance(db: any, customerId: number) {
+  const [customer, acc, paid, lastPayout] = await Promise.all([
+    db.customer.findUnique({ where: { id: customerId }, select: { initialOps: true, initialBonus: true } }),
+    db.operation.aggregate({
+      where: { customerId, cancelled: false },
+      _sum: { bonusAmount: true },
+    }),
+    db.cashMovement.aggregate({
+      where: { customerId, cancelled: false },
+      _sum: { amount: true },
+    }),
+    db.cashMovement.findFirst({
+      where: { customerId, cancelled: false },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    }),
+  ]);
+  const opsSince = await db.operation.count({
+    where: { customerId, cancelled: false, ...(lastPayout ? { createdAt: { gt: lastPayout.createdAt } } : {}) },
+  });
+  const accrued = Number(acc._sum.bonusAmount ?? 0) + Number(customer?.initialBonus ?? 0);
+  const paidOut = Number(paid._sum.amount ?? 0);
+  return {
+    accrued,
+    paidOut,
+    balance: Math.round((accrued - paidOut) * 100) / 100,
+    opsSincePayout: opsSince + (lastPayout ? 0 : Number(customer?.initialOps ?? 0)),
+  };
+}
+
+/** Скільки ще операцій до видачі (0 — можна видавати). */
+export function opsLeftToPayout(cfg: BonusConfig, opsSincePayout: number): number {
+  return Math.max(0, (cfg.minOps || 0) - opsSincePayout);
+}
+
+/** Знайти клієнта за телефоном або створити (офлайн-синк приносить лише телефон). */
+export async function findOrCreateCustomerByPhone(db: any, rawPhone: string) {
+  const phone = normalizePhone(rawPhone);
+  if (!phone) throw new BadRequestException('Некоректний номер телефону клієнта');
+  return db.customer.upsert({ where: { phone }, update: {}, create: { phone } });
+}

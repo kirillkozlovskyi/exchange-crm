@@ -20,6 +20,7 @@ import { usdtProfit, usdtProfitUsd } from '../lib/usdt';
 import { offlineQueue, isNetworkError, type QueuedOp } from '../lib/offline-queue';
 import UsdtModal from '../components/cashier/UsdtModal';
 import CurrencySelect from '../components/CurrencySelect';
+import CustomerPicker, { type Customer, type BonusConfig, useBonusConfig, stickerProgress } from '../components/cashier/CustomerPicker';
 
 type Tab = 'operations' | 'transfers';
 
@@ -57,6 +58,14 @@ export default function CashierPage() {
   const [selectedPointName, setSelectedPointName] = useState('');
   const [selectedDeskName, setSelectedDeskName] = useState('');
   const [rates, setRates] = useState<any[]>([]);
+
+  // Бонусна програма: пошук/додавання клієнта — у шапці каси; вибраний клієнт
+  // привʼязується до наступної операції й після неї скидається.
+  const [bonusCfg, setBonusCfg] = useState<BonusConfig | null>(null);
+  const [opCustomer, setOpCustomer] = useState<Customer | null>(null);
+  useEffect(() => {
+    api.get('/settings/bonus').then(({ data }) => setBonusCfg(data)).catch(() => setBonusCfg(null));
+  }, []);
 
   // Зміна
   const [shift, setShift] = useState<any>(null);
@@ -520,6 +529,11 @@ export default function CashierPage() {
     const offTitle = online ? undefined : 'Недоступно в офлайні';
     setActions(
       <>
+        {bonusCfg?.enabled && (
+          <CustomerPicker value={opCustomer} onChange={setOpCustomer} variant="header" label="Клієнт"
+            payoutShiftId={shift?.id}
+            onPaidOut={() => { setRefreshOps((n) => n + 1); if (selectedDeskId) loadShift(selectedDeskId); }} />
+        )}
         <button onClick={() => setCashMoveDir('IN')} disabled={!online} title={offTitle}
           className="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-sm font-medium disabled:opacity-40">
           Підкріплення
@@ -558,7 +572,7 @@ export default function CashierPage() {
     );
     return () => setActions(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shift, closingShift, selectedDeskId, tab, pendingCount, selectedPointName, selectedDeskName, online, canExpenses]);
+  }, [shift, closingShift, selectedDeskId, tab, pendingCount, selectedPointName, selectedDeskName, online, canExpenses, bonusCfg, opCustomer]);
 
   // ── Рендер ────────────────────────────────────────────────────────────────
 
@@ -943,6 +957,10 @@ export default function CashierPage() {
                 phone: shift?.cashDesk?.exchangePoint?.phone ?? '',
                 deskNo: shift?.cashDeskId,
               }}
+              bonusCfg={bonusCfg}
+              customer={opCustomer}
+              onCustomerUsed={() => setOpCustomer(null)}
+              onCustomerChange={setOpCustomer}
               onCreated={() => {
                 setRefreshOps((n) => n + 1);
                 loadShift(selectedDeskId!);
@@ -1209,6 +1227,12 @@ function CashMovementModal({
   // Кастомні призначення інкасації, додані адміном (Налаштування → Каса та операції).
   const [customSources, setCustomSources] = useState<string[]>([]);
   const isCashback = source === CASHBACK_SOURCE;
+  // Видача бонусу клієнту (необовʼязково): лише «Кешбек», лише гривня,
+  // не більше за бонусний баланс (сервер перевіряє те саме).
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const bonusPayout = isCashback && !!customer;
+  const bonusCfgForPayout = useBonusConfig();
+  const bonusThreshold = customer ? stickerProgress(customer, bonusCfgForPayout) : null;
   const isExpense = source === EXPENSE_SOURCE;
   // Дохід за послугу (перевірка валюти) — дзеркало витрати в підкріпленні:
   // сума заходить у касу І одразу стає прибутком зміни.
@@ -1255,7 +1279,18 @@ function CashMovementModal({
   // Перевірка залишку лише для інкасації (OUT).
   const warning = !isIn && parsed > have
     ? `Недостатньо ${currency}: в касі ${fmtMoney(have)}, інкасуєте ${fmtMoney(parsed)}`
-    : '';
+    : bonusPayout && currency !== 'UAH'
+      ? 'Бонус видається лише в гривні'
+      : bonusPayout && (bonusThreshold?.left ?? 0) > 0
+        ? `Кешбек — після ${bonusThreshold!.need} операцій: у клієнта ${bonusThreshold!.have}, ще ${bonusThreshold!.left}`
+      : bonusPayout && parsed > customer!.balance + 0.004
+        ? `Бонусний баланс клієнта ${fmtMoney(customer!.balance)} ₴ — не можна видати ${fmtMoney(parsed)} ₴`
+        : '';
+
+  const pickCustomer = (c: Customer | null) => {
+    setCustomer(c);
+    if (c && currencies.includes('UAH')) setCurrency('UAH');
+  };
 
   // Сторно помилкового документа: каса, прибуток і карта відкочуються самі,
   // запис лишається в журналі як скасований.
@@ -1295,6 +1330,7 @@ function CashMovementModal({
         note: note || undefined,
         expenseCategory: isCashback ? CASHBACK_SOURCE : isExpense ? expenseCategory.trim() : undefined,
         incomeCategory: isIncome ? incomeCategory.trim() : undefined,
+        customerId: bonusPayout ? customer!.id : undefined,
       });
       onSaved();
       onClose();
@@ -1357,6 +1393,17 @@ function CashMovementModal({
               <p className="text-xs text-gray-500 mt-1">
                 На карті: <span className="font-semibold">{fmtMoney(bankBalances[currency] ?? 0)} {currency}</span>
               </p>
+            )}
+            {isCashback && (
+              <div className="mt-2 space-y-1">
+                <CustomerPicker value={customer} onChange={pickCustomer} label="Видати бонус клієнту" />
+                {customer && customer.balance > 0 && (
+                  <button type="button" onClick={() => setAmount(String(customer.balance))}
+                    className="w-full py-2 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 font-semibold hover:bg-blue-100 transition">
+                    Видати весь баланс · {fmtMoney(customer.balance)} ₴
+                  </button>
+                )}
+              </div>
             )}
             {(isCashback || isExpense) && (
               <p className="text-xs text-amber-600 mt-1">

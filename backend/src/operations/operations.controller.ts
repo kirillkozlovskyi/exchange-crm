@@ -26,6 +26,17 @@ export class OperationsController {
     return this.service.update(id, dto, user.sub);
   }
 
+  // Клієнт бонусної програми в уже проведеній операції — і касиру (своя
+  // відкрита зміна), і адміну. Сума й курс тут не змінюються.
+  @Patch(':id/customer')
+  setCustomer(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: { customerId: number | null },
+    @CurrentUser() user: any,
+  ) {
+    return this.service.setCustomer(id, dto.customerId ?? null, user);
+  }
+
   // Сторно — доступно всім (обмеження: тільки остання операція зміни)
   @Post(':id/storno')
   storno(
@@ -34,15 +45,6 @@ export class OperationsController {
     @CurrentUser() user: any,
   ) {
     return this.service.storno(id, user.sub, dto.note);
-  }
-
-  // Прибуток за розрахунком касира (довідкове поле) — сума/валюта/опис.
-  @Patch(':id/cashier-profit')
-  setCashierProfit(
-    @Param('id', ParseIntPipe) id: number,
-    @Body() dto: { profit?: number | null; currency?: string | null; note?: string | null },
-  ) {
-    return this.service.setCashierProfit(id, dto);
   }
 
   @Get(':id/edits')

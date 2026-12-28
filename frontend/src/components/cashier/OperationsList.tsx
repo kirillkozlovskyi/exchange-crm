@@ -4,7 +4,6 @@ import { fmtNum, fmtMoney } from '../../lib/format';
 import { format } from 'date-fns';
 import { useAuth } from '../../context/AuthContext';
 import OperationEditModal from './OperationEditModal';
-import CashierProfitModal from './CashierProfitModal';
 import Flag from '../Flag';
 import { WORLD_CURRENCIES } from '../../data/currencyMeta';
 
@@ -38,6 +37,9 @@ type Op = {
   cashierProfitCurrency?: string | null;
   cashierProfitNote?: string | null;
   _count?: { edits: number };
+  // Бонусна програма: клієнт операції (касир може додати/змінити заднім числом).
+  customerId?: number | null;
+  bonusAmount?: string | number;
 };
 
 type Rate = { currency: string; buy: string | number; sell: string | number };
@@ -197,10 +199,10 @@ export function printReceipt(op: Op, info: ReceiptInfo = {}) {
 }
 
 function OpRow({
-  op, seq, rates, gotFirst, onEdit, onStorno, onPrint, onProfit, canEdit, stornoWindowMin, now,
+  op, seq, rates, gotFirst, onEdit, onStorno, onPrint, canEdit, canEditCustomer, stornoWindowMin, now,
 }: {
   op: Op; seq: number; rates: Rate[]; gotFirst?: boolean; onEdit: (op: Op) => void;
-  onStorno: (op: Op) => void; onPrint: (op: Op) => void; onProfit: (op: Op) => void; canEdit: boolean;
+  onStorno: (op: Op) => void; onPrint: (op: Op) => void; canEdit: boolean; canEditCustomer: boolean;
   stornoWindowMin: number; now: number;
 }) {
   const isCross  = !!op.payCurrency && op.payCurrency !== 'UAH' && op.currency !== 'UAH';
@@ -261,18 +263,11 @@ function OpRow({
       <td className="w-10 py-1.5 px-0.5 text-center whitespace-nowrap">
         {!op.cancelled && (
           <span className="inline-flex gap-0.5 items-center">
-            {/* Прибуток за розрахунком касира (довідково) — підсвічуємо, якщо вже заповнено. */}
-            <button onClick={() => onProfit(op)}
-              className={`p-1 touch:p-2.5 touch:text-base rounded transition text-sm leading-none font-bold ${
-                op.cashierProfit != null && op.cashierProfit !== ''
-                  ? 'text-green-600 hover:bg-green-50'
-                  : 'text-gray-400 hover:text-green-600 hover:bg-green-50'
-              }`}
-              title="Прибуток з операції (ваш розрахунок)">₴</button>
-            {canEdit && (
+            {/* Адмін — повне редагування; касир — лише клієнт бонусної програми. */}
+            {(canEdit || canEditCustomer || !!op.customerId) && (
               <button onClick={() => onEdit(op)}
                 className="p-1 touch:p-2.5 touch:text-base rounded text-gray-600 hover:text-blue-600 hover:bg-blue-50 transition text-sm leading-none font-bold"
-                title="Редагувати операцію">✎</button>
+                title={canEdit ? 'Редагувати операцію' : 'Клієнт операції'}>✎</button>
             )}
             {withinWindow && (
               <button onClick={() => onStorno(op)}
@@ -287,15 +282,15 @@ function OpRow({
 }
 
 function OpsBlock({
-  title, ops, colorClass, fullHeight, hideTitle, gotFirst, seqMap, rates, onEdit, onStorno, onPrint, onProfit, canEdit, stornoWindowMin, now,
+  title, ops, colorClass, fullHeight, hideTitle, gotFirst, seqMap, rates, onEdit, onStorno, onPrint, canEdit, canEditCustomer, stornoWindowMin, now,
 }: {
   title: string; ops: Op[]; colorClass: string; fullHeight?: boolean; hideTitle?: boolean;
   /** Купівля і Всі: спершу «Прийняв», потім «Видав». Продаж — навпаки. */
   gotFirst?: boolean;
   seqMap: Map<number, number>;
   rates: Rate[]; onEdit: (op: Op) => void; onStorno: (op: Op) => void; onPrint: (op: Op) => void;
-  onProfit: (op: Op) => void;
   canEdit: boolean;
+  canEditCustomer: boolean;
   stornoWindowMin: number; now: number;
 }) {
   const gaveTh = <th className="py-1.5 px-1 text-center font-medium">Видав</th>;
@@ -330,8 +325,8 @@ function OpsBlock({
               {ops.map((op) => (
                 <OpRow
                   key={op.id} op={op} seq={seqMap.get(op.id) ?? 0} rates={rates} gotFirst={gotFirst}
-                  onEdit={onEdit} onStorno={onStorno} onPrint={onPrint} onProfit={onProfit}
-                  canEdit={canEdit}
+                  onEdit={onEdit} onStorno={onStorno} onPrint={onPrint}
+                  canEdit={canEdit} canEditCustomer={canEditCustomer}
                   stornoWindowMin={stornoWindowMin}
                   now={now}
                 />
@@ -420,13 +415,18 @@ export default function OperationsList({
   const [ops, setOps] = useState<Op[]>([]);
   const [editingOp, setEditingOp] = useState<Op | null>(null);
   const [stornoOp, setStornoOp] = useState<Op | null>(null);
-  const [profitOp, setProfitOp] = useState<Op | null>(null);
   const [filterCurs, setFilterCurs] = useState<string[]>([]);
   const [stornoWindowMin, setStornoWindowMin] = useState<number>(5);
   const [now, setNow] = useState<number>(Date.now());
   const [opTab, setOpTab] = useState<'all' | 'buy' | 'sell'>('all');
 
   const canEdit = user?.role === 'ADMIN';
+  // Касир (і адмін) може додати клієнта бонусної програми до вже проведеної
+  // операції — коли програма ввімкнена.
+  const [canEditCustomer, setCanEditCustomer] = useState(false);
+  useEffect(() => {
+    api.get('/settings/bonus').then(({ data }) => setCanEditCustomer(!!data.enabled)).catch(() => {});
+  }, []);
 
   const load = () => {
     api.get(`/operations/shift/${shiftId}`).then(({ data }) => setOps(data));
@@ -493,13 +493,15 @@ export default function OperationsList({
 
   const handlePrint = (op: Op) => printReceipt(op, receipt);
 
-  const blockProps = { seqMap, rates, onEdit: setEditingOp, onStorno: setStornoOp, onPrint: handlePrint, onProfit: setProfitOp, canEdit, stornoWindowMin, now };
+  const blockProps = { seqMap, rates, onEdit: setEditingOp, onStorno: setStornoOp, onPrint: handlePrint, canEdit, canEditCustomer, stornoWindowMin, now };
 
   return (
     <>
       {editingOp && (
         <OperationEditModal
           op={editingOp}
+          shiftId={shiftId}
+          customerOnly={!canEdit}
           onClose={() => setEditingOp(null)}
           onSaved={handleSaved}
         />
@@ -509,13 +511,6 @@ export default function OperationsList({
           op={stornoOp}
           onConfirm={handleStorno}
           onClose={() => setStornoOp(null)}
-        />
-      )}
-      {profitOp && (
-        <CashierProfitModal
-          op={profitOp}
-          onClose={() => setProfitOp(null)}
-          onSaved={handleSaved}
         />
       )}
 

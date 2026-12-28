@@ -234,6 +234,26 @@ model CashMovement {
 
   createdBy   User     @relation("CreatedCashMovements", fields: [createdById], references: [id])
   createdById Int
+
+  // Видача бонусу клієнту (лише джерело «Кешбек», UAH) — зменшує його баланс.
+  customer    Customer? @relation(fields: [customerId], references: [id])
+  customerId  Int?
+}
+
+// Клієнт бонусної програми. Телефон нормалізований (380XXXXXXXXX), унікальний.
+model Customer {
+  id            Int            @id @default(autoincrement())
+  phone         String         @unique
+  name          String?
+  // Перенесена паперова картка: наліпки (зараховуються в перший цикл до
+  // першої видачі) і знімок бонусу за них (наліпки × ставка на момент додавання).
+  initialOps    Int            @default(0)
+  initialBonus  Decimal        @default(0) @db.Decimal(15, 2)
+  // Приватний чат з ботом (клієнт поділився номером) — для повідомлень про бонуси.
+  telegramChatId String?       @unique
+  createdAt     DateTime       @default(now())
+  operations    Operation[]
+  cashMovements CashMovement[]
 }
 
 // Проміжна звірка залишку касиром упродовж дня (без закриття зміни).
@@ -293,6 +313,13 @@ model Operation {
 
   cashier         User          @relation(fields: [cashierId], references: [id])
   cashierId       Int
+
+  // Бонусна програма: клієнт (необовʼязково) і нарахований бонус ₴ — знімок
+  // за правилом на момент операції. Баланс клієнта = Σ bonusAmount
+  // (не скасовані) − Σ видач (CashMovement.customerId, не скасовані).
+  customer        Customer?     @relation(fields: [customerId], references: [id])
+  customerId      Int?
+  bonusAmount     Decimal       @default(0) @db.Decimal(15, 2)
 
   edits           OperationEdit[]
 }

@@ -4,6 +4,7 @@ import { fmtNum, fmtMoney } from '../../lib/format';
 import { printReceipt, type ReceiptInfo } from './OperationsList';
 import CurrencySelect from '../CurrencySelect';
 import { offlineQueue, isNetworkError } from '../../lib/offline-queue';
+import CustomerPicker, { type Customer, type BonusConfig } from './CustomerPicker';
 
 type OpMode = 'BUY' | 'SELL';
 
@@ -25,6 +26,7 @@ function CurSelect({
 
 export default function OperationForm({
   shiftId, rates, balance, quickAmounts = [], activeCur, onCreated, receipt = {},
+  bonusCfg = null, customer = null, onCustomerUsed, onCustomerChange,
 }: {
   shiftId: number;
   rates: any[];
@@ -33,6 +35,11 @@ export default function OperationForm({
   activeCur?: string;
   onCreated: () => void;
   receipt?: ReceiptInfo;
+  // Бонусна програма: клієнта вибирають у шапці каси (CashierPage).
+  bonusCfg?: BonusConfig | null;
+  customer?: Customer | null;
+  onCustomerUsed?: () => void;
+  onCustomerChange?: (c: Customer | null) => void;
 }) {
   // USDT торгується лише через вікно ₮ USDT — в основній формі його немає.
   const foreignCurrencies = rates.map((r) => r.currency).filter((c) => c !== 'USDT');
@@ -419,6 +426,13 @@ export default function OperationForm({
     ? { fromAmt: qtyNum, fromCur: clientCur, toAmt: rcvAmtNum, toCur: rcvCur }
     : { fromAmt: qtyNum, fromCur: qtyCur, toAmt: rcvAmtNum, toCur: rcvCur };
 
+  // Орієнтовний бонус для підтвердження (точну суму рахує сервер від totalUah):
+  // FIXED — відома завжди; PERCENT — лише коли одна зі сторін у гривні.
+  const uahSide = summary.fromCur === 'UAH' ? summary.fromAmt : summary.toCur === 'UAH' ? summary.toAmt : 0;
+  const bonusEstimate = !customer || !bonusCfg?.enabled ? 0
+    : bonusCfg.mode === 'FIXED' ? bonusCfg.value
+    : Math.round(uahSide * bonusCfg.value) / 100;
+
   const handleSubmit = async () => {
     if (!qtyNum || !rcvAmtNum || !rcvCur || !!balanceWarning) return;
     setLoading(true);
@@ -447,11 +461,13 @@ export default function OperationForm({
         // Кастомний курс діє лише на одну операцію → повертаємо до ринкового
         setRateManual(false);
         setError('');
+        onCustomerUsed?.();
       };
+      const customerFields = customer ? { customerId: customer.id, customerPhone: customer.phone } : {};
 
       try {
         const { data } = await api.post('/operations', {
-          shiftId, currency, amount, rate, payCurrency: payC, payAmount: payA, mode,
+          shiftId, currency, amount, rate, payCurrency: payC, payAmount: payA, mode, ...customerFields,
         });
         setLastOp(data);
         resetForm();
@@ -462,7 +478,7 @@ export default function OperationForm({
         if (isNetworkError(e) && !isCross) {
           await offlineQueue.add({
             clientId: crypto.randomUUID(),
-            shiftId, currency, amount, rate, mode,
+            shiftId, currency, amount, rate, mode, ...customerFields,
             createdAt: new Date().toISOString(),
           });
           resetForm();
@@ -740,7 +756,6 @@ export default function OperationForm({
         </>
       )}
 
-
       {error && <p className="text-red-500 text-sm">{error}</p>}
 
       {/* Submit button */}
@@ -786,6 +801,14 @@ export default function OperationForm({
                   </span>
                 </div>
               )}
+              {bonusCfg?.enabled && onCustomerChange && (
+                <div className="space-y-1">
+                  <CustomerPicker value={customer} onChange={onCustomerChange} label="Клієнт" />
+                  {customer && bonusEstimate > 0 && (
+                    <div className="text-right text-xs text-blue-700 font-semibold">+{fmtMoney(bonusEstimate)} ₴ бонус клієнту</div>
+                  )}
+                </div>
+              )}
               {changeAmt !== null && showChange && (
                 <div className="flex justify-between">
                   <span className="text-gray-500">Решта клієнту</span>
@@ -817,7 +840,10 @@ export default function OperationForm({
         <div className="border border-green-200 bg-green-50 rounded p-3 text-sm">
           <div className="flex justify-between items-center">
             <div>
-              <div className="font-semibold text-green-700">✓ Операція #{lastOp.number}</div>
+              <div className="font-semibold text-green-700">
+                ✓ Операція #{lastOp.number}
+                {Number(lastOp.bonusAmount) > 0 && <span className="text-blue-700 font-normal"> · бонус +{fmtMoney(lastOp.bonusAmount)} ₴</span>}
+              </div>
               <div className="text-gray-600 text-xs mt-0.5">
                 {lastOp.payCurrency
                   ? `${fmtMoney(lastOp.payAmount ?? 0)} ${lastOp.payCurrency} → ${fmtMoney(lastOp.amount)} ${lastOp.currency}`

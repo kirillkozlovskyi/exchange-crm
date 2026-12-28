@@ -15,6 +15,9 @@ export interface QueuedOp {
   rate: number;
   mode: 'BUY' | 'SELL';
   createdAt: string; // ISO, реальний час створення в офлайні
+  // Бонусна програма: клієнт (сервер бере id, а телефон — запасний варіант).
+  customerId?: number;
+  customerPhone?: string;
 }
 
 const DB_NAME = 'exchange-crm';

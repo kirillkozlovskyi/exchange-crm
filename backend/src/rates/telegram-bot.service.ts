@@ -3,6 +3,8 @@ import axios from 'axios';
 import { PrismaService } from '../prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import { RatesService } from './rates.service';
+import { getCustomerBalance, normalizePhone } from '../customers/bonus';
+import { balanceMessage } from '../customers/bonus-message';
 
 /**
  * Двосторонній Telegram-бот: приймає команди зміни курсу в приваті.
@@ -21,6 +23,9 @@ import { RatesService } from './rates.service';
  * Перший рядок — код точки; далі рядки «ВАЛЮТА купівля продаж». Зміна курсу
  * тригерить автопост у канали точки (як і зміна в адмінці).
  */
+const BALANCE_BTN = '💰 Мій баланс';
+const CONTACT_BTN = '📱 Поділитися номером';
+
 export interface ParsedRateCommand {
   code: string; // код точки (перший рядок)
   rows: { currency: string; buy: number; sell: number }[];
@@ -93,9 +98,9 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
     return axios.post(`https://api.telegram.org/bot${token}/${method}`, body);
   }
 
-  private async reply(chatId: number | string, text: string) {
+  private async reply(chatId: number | string, text: string, reply_markup?: any) {
     try {
-      await this.api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' });
+      await this.api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...(reply_markup ? { reply_markup } : {}) });
     } catch (e: any) {
       this.logger.error('reply error:', e?.response?.data?.description ?? e.message);
     }
@@ -121,7 +126,7 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
       for (const upd of data.result ?? []) {
         this.offset = upd.update_id + 1;
         const msg = upd.message;
-        if (msg?.text) await this.handle(msg).catch((e) => this.logger.error('handle:', e));
+        if (msg?.text || msg?.contact) await this.handle(msg).catch((e) => this.logger.error('handle:', e));
       }
     } catch (e: any) {
       // Мережеві збої не мають валити цикл — просто чекаємо й пробуємо знову.
@@ -134,20 +139,29 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
   private async handle(msg: any) {
     const chatId = msg.chat.id;
     const tgId = msg.from?.id;
+    const isPrivate = msg.chat?.type === 'private';
+
+    // Клієнт бонусної програми поділився номером (лише в приваті).
+    if (msg.contact) return isPrivate ? this.handleContact(msg) : undefined;
     const text: string = msg.text.trim();
 
-    // Службові команди.
-    if (/^\/(start|help)\b/i.test(text)) {
-      return this.reply(chatId, this.helpText());
-    }
     if (/^\/id\b/i.test(text)) {
       return this.reply(chatId, `Ваш Telegram ID: <code>${tgId}</code>`);
+    }
+    if (isPrivate && (text === BALANCE_BTN || /^\/balance\b/i.test(text))) {
+      return this.handleBalance(chatId);
     }
 
     // Авторизація: лише whitelist.
     const admins = await this.settings.getBotAdmins();
     const admin = admins.find((a) => a.tgId === tgId);
+    if (/^\/(start|help)\b/i.test(text)) {
+      return admin || !isPrivate ? this.reply(chatId, this.helpText()) : this.clientWelcome(chatId);
+    }
     if (!admin) {
+      // Звичайний текст від клієнта — підказка про бонуси; схоже на команду
+      // курсу — як і раніше, відмова з ID (щоб адмін міг додати людину).
+      if (isPrivate && !parseRateCommand(text)) return this.clientWelcome(chatId);
       return this.reply(
         chatId,
         `⛔ Немає доступу. Ваш Telegram ID: <code>${tgId}</code>\n` +
@@ -195,6 +209,52 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
       : '⚠️ Жодного курсу не змінено.';
     if (errors.length) out += `\n\n⚠️ Пропущено:\n${errors.join('\n')}`;
     await this.reply(chatId, out);
+  }
+
+  // ── Бонусна програма для клієнтів ─────────────────────────────────────
+
+  private async clientWelcome(chatId: number) {
+    const cfg = await this.settings.getBonusConfig();
+    if (!cfg.enabled) return this.reply(chatId, 'Бонусна програма зараз не діє.');
+    const linked = await this.prisma.customer.findUnique({ where: { telegramChatId: String(chatId) } });
+    if (linked) return this.handleBalance(chatId);
+    return this.reply(
+      chatId,
+      '🎁 <b>Бонусна програма</b>\n\nЩоб бачити свої бонуси, поділіться номером телефону — тим, який ви називаєте в касі.',
+      { keyboard: [[{ text: CONTACT_BTN, request_contact: true }]], resize_keyboard: true, one_time_keyboard: true },
+    );
+  }
+
+  private async handleContact(msg: any) {
+    const chatId = msg.chat.id;
+    // Лише власний номер: чужий контакт можна переслати будь-кому.
+    if (msg.contact.user_id !== msg.from?.id) {
+      return this.reply(chatId, 'Поділіться, будь ласка, власним номером — кнопкою нижче.',
+        { keyboard: [[{ text: CONTACT_BTN, request_contact: true }]], resize_keyboard: true, one_time_keyboard: true });
+    }
+    const phone = normalizePhone(String(msg.contact.phone_number ?? ''));
+    const customer = phone ? await this.prisma.customer.findUnique({ where: { phone } }) : null;
+    if (!customer) {
+      return this.reply(chatId,
+        'Цього номера ще немає в бонусній програмі. Назвіть його касиру під час обміну — і бонуси почнуть накопичуватись.',
+        { remove_keyboard: true });
+    }
+    const chat = String(chatId);
+    // Один чат — один клієнт: знімаємо прив'язку з попереднього номера.
+    await this.prisma.$transaction([
+      this.prisma.customer.updateMany({ where: { telegramChatId: chat, NOT: { id: customer.id } }, data: { telegramChatId: null } }),
+      this.prisma.customer.update({ where: { id: customer.id }, data: { telegramChatId: chat } }),
+    ]);
+    await this.reply(chatId, '✅ Номер підтверджено. Тепер після кожного обміну тут з\'являтимуться ваші бонуси.');
+    return this.handleBalance(chatId);
+  }
+
+  private async handleBalance(chatId: number) {
+    const customer = await this.prisma.customer.findUnique({ where: { telegramChatId: String(chatId) } });
+    if (!customer) return this.clientWelcome(chatId);
+    const [bal, cfg] = await Promise.all([getCustomerBalance(this.prisma, customer.id), this.settings.getBonusConfig()]);
+    return this.reply(chatId, balanceMessage(customer.name, bal, cfg.minOps),
+      { keyboard: [[{ text: BALANCE_BTN }]], resize_keyboard: true });
   }
 
   private helpText(): string {

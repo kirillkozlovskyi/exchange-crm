@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "Customer" ADD COLUMN     "initialBonus" DECIMAL(15,2) NOT NULL DEFAULT 0,
+ADD COLUMN     "initialOps" INTEGER NOT NULL DEFAULT 0;

@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, NotFoundException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, ForbiddenException, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import { format } from 'date-fns';
@@ -10,6 +10,8 @@ import { shiftCashBalance, confirmedTransfersNetForDesk } from '../common/shift-
 import { TelegramService } from '../telegram/telegram.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ProfitService } from '../profit/profit.service';
+import { computeBonus, findOrCreateCustomerByPhone, getCustomerBalance } from '../customers/bonus';
+import { operationMessage } from '../customers/bonus-message';
 
 @Injectable()
 export class OperationsService {
@@ -116,16 +118,16 @@ export class OperationsService {
     payCurrency?: string;
     payAmount?: number;
     note?: string;
-    // Необовʼязково: прибуток, який касир порахував сам (для звірки логіки),
-    // і словесний опис, як саме він його порахував.
-    cashierProfit?: number | null;
-    cashierProfitNote?: string | null;
     // mode — вкладка касира; для крос визначає BUY/SELL замість EXCHANGE
     mode?: 'BUY' | 'SELL';
     // Офлайн-синк: uuid операції з фронта (ідемпотентність) + реальний час
     // створення в офлайні (приймається ЛИШЕ разом із clientId).
     clientId?: string;
     createdAt?: string;
+    // Бонусна програма (необовʼязково): вибраний клієнт; телефон — запасний
+    // варіант для офлайн-черги (клієнта знайдемо або створимо за номером).
+    customerId?: number | null;
+    customerPhone?: string | null;
   }, cashierId: number) {
     // Ідемпотентність: та сама операція, надіслана повторно (ретрай після
     // збою зв'язку), не створює дубля — повертаємо вже збережену.
@@ -169,6 +171,19 @@ export class OperationsService {
     await this.assertEnoughCash(shift, { ...dto, type, totalUah });
 
     const payCur = dto.payCurrency || 'UAH';
+
+    // Бонус клієнту — знімок за поточним правилом адміна: зміна правила
+    // пізніше не переписує вже нараховане.
+    let customerId: number | null = null;
+    if (dto.customerId) {
+      const c = await this.prisma.customer.findUnique({ where: { id: Number(dto.customerId) } });
+      if (!c) throw new BadRequestException('Клієнта не знайдено');
+      customerId = c.id;
+    } else if (dto.customerPhone?.trim()) {
+      customerId = (await findOrCreateCustomerByPhone(this.prisma, dto.customerPhone)).id;
+    }
+    const bonusAmount = customerId ? computeBonus(await this.settings.getBonusConfig(), totalUah) : 0;
+
     const number = await this.generateNumber(shift.cashDesk.exchangePoint.code);
 
     // Операція понад поріг → Telegram (fire-and-forget; 0 = вимкнено).
@@ -207,15 +222,14 @@ export class OperationsService {
           rate: dto.rate,
           totalUah,
           profit: 0, // проставить recomputeShiftOps (WAC) одразу нижче
-          // Довідкові поля: не впливають на розрахунки, зберігаємо як ввів касир.
-          cashierProfit: Number.isFinite(Number(dto.cashierProfit)) ? Number(dto.cashierProfit) : null,
-          cashierProfitNote: dto.cashierProfitNote?.trim() || null,
           note: dto.note,
           payCurrency: payCur !== 'UAH' ? payCur : null,
           payAmount: dto.payAmount ?? null,
           shiftId: dto.shiftId,
           cashierId,
           clientId: dto.clientId ?? null,
+          customerId,
+          bonusAmount,
           // Час з фронта — лише для офлайн-синку (разом із clientId).
           ...(dto.clientId && dto.createdAt ? { createdAt: new Date(dto.createdAt) } : {}),
         },
@@ -231,7 +245,29 @@ export class OperationsService {
     // Перераховуємо реалізований прибуток (WAC) по всій зміні — щоб живий
     // підрахунок і фінанси одразу бачили правильні числа.
     await this.recomputeProfit(dto.shiftId);
+    if (customerId) void this.notifyCustomer(customerId, created).catch(() => {});
     return created;
+  }
+
+  /**
+   * Повідомлення клієнту в Telegram після операції (якщо він поділився
+   * номером з ботом і адмін увімкнув). Fire-and-forget: збій Telegram не
+   * впливає на операцію.
+   */
+  private async notifyCustomer(customerId: number, op: any) {
+    const cfg = await this.settings.getBonusNotifyConfig();
+    if (!cfg.enabled || !this.telegram) return;
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: customerId }, select: { name: true, telegramChatId: true },
+    });
+    if (!customer?.telegramChatId) return;
+    const [bal, bonusCfg] = await Promise.all([getCustomerBalance(this.prisma, customerId), this.settings.getBonusConfig()]);
+    const text = operationMessage(cfg, customer.name, {
+      type: op.type, currency: op.currency, amount: Number(op.amount), rate: Number(op.rate),
+      totalUah: Number(op.totalUah), payCurrency: op.payCurrency, payAmount: op.payAmount != null ? Number(op.payAmount) : null,
+      createdAt: new Date(op.createdAt),
+    }, Number(op.bonusAmount), bal, bonusCfg.minOps);
+    await this.telegram.sendToChat(customer.telegramChatId, text);
   }
 
   async getByShift(shiftId: number) {
@@ -260,7 +296,8 @@ export class OperationsService {
 
   async update(
     id: number,
-    dto: { amount: number; rate: number; note?: string },
+    // customerId: undefined — клієнта не чіпаємо; null — прибрати; число — привʼязати.
+    dto: { amount: number; rate: number; note?: string; customerId?: number | null },
     editorId: number,
   ) {
     const op = await this.prisma.operation.findUnique({
@@ -297,12 +334,29 @@ export class OperationsService {
     // Валідуємо ДО логування, щоб не лишати сирітський OperationEdit при помилці
     this.assertValidAmounts(dto.amount, dto.rate, totalUah);
 
+    // Бонус у режимі % залежить від суми — після виправлення суми перераховуємо.
+    // Фіксований бонус за операцію від суми не залежить і лишається як був.
+    let bonusAmount: number | undefined;
+    if (op.customerId && Number(op.bonusAmount) > 0) {
+      const cfg = await this.settings.getBonusConfig();
+      // enabled: true — виправлення суми не має обнуляти вже нарахований бонус,
+      // навіть якщо програму відтоді вимкнули.
+      if (cfg.mode === 'PERCENT') bonusAmount = computeBonus({ ...cfg, enabled: true }, totalUah);
+    }
+
+    // Клієнт уже проведеної операції — перевіряємо ДО запису в журнал, щоб
+    // помилка не лишала сирітський OperationEdit.
+    const cust = await this.resolveCustomerChange(op, dto.customerId, totalUah, bonusAmount);
+    const customerId = cust?.customerId;
+    if (cust) bonusAmount = cust.bonusAmount;
+    const customerNote = cust?.note ?? '';
+
     // Зберігаємо запис про редагування
     await this.prisma.operationEdit.create({
       data: {
         operationId: id,
         editedById: editorId,
-        note: dto.note,
+        note: [dto.note?.trim(), customerNote].filter(Boolean).join(' · ') || null,
         prevAmount: op.amount,
         prevRate: op.rate,
         newAmount: dto.amount,
@@ -312,31 +366,76 @@ export class OperationsService {
 
     const res = await this.prisma.operation.update({
       where: { id },
-      data: { amount: dto.amount, rate: dto.rate, totalUah },
+      data: {
+        amount: dto.amount, rate: dto.rate, totalUah,
+        ...(bonusAmount !== undefined ? { bonusAmount } : {}),
+        ...(customerId !== undefined ? { customerId } : {}),
+      },
     });
     await this.recomputeProfit(op.shiftId);
     return res;
   }
 
   /**
-   * Прибуток за розрахунком касира (довідкове, не впливає на облік): сума +
-   * валюта (дефолт UAH) + опис «як рахував». Порожні значення очищають поля.
+   * Зміна клієнта вже проведеної операції (забули вибрати / вибрали не того).
+   * next: undefined — не чіпаємо; null — прибрати; число — привʼязати.
+   * Новий клієнт отримує вже нарахований бонус (знімок не міняється); якщо
+   * бонусу не було — нараховуємо за поточним правилом, як при створенні.
+   * Забрати бонус у попереднього клієнта можна, лише поки він не виданий —
+   * інакше його баланс пішов би в мінус. Повертає null, якщо змін немає.
    */
-  async setCashierProfit(
-    id: number,
-    dto: { profit?: number | null; currency?: string | null; note?: string | null },
-  ) {
-    const op = await this.prisma.operation.findUnique({ where: { id } });
+  private async resolveCustomerChange(
+    op: { customerId: number | null; bonusAmount: unknown },
+    next: number | null | undefined,
+    totalUah: number,
+    currentBonus?: number,
+  ): Promise<{ customerId: number | null; bonusAmount: number; note: string } | null> {
+    const nextId = next === undefined ? undefined : next ? Number(next) : null;
+    if (nextId === undefined || nextId === op.customerId) return null;
+    const [prev, nextC] = await Promise.all([
+      op.customerId ? this.prisma.customer.findUnique({ where: { id: op.customerId } }) : null,
+      nextId ? this.prisma.customer.findUnique({ where: { id: nextId } }) : null,
+    ]);
+    if (nextId && !nextC) throw new BadRequestException('Клієнта не знайдено');
+    const prevBonus = currentBonus ?? Number(op.bonusAmount);
+    if (op.customerId && prevBonus > 0) {
+      const { balance } = await getCustomerBalance(this.prisma, op.customerId);
+      if (balance + 0.004 < prevBonus)
+        throw new BadRequestException(
+          `Бонус цієї операції (${prevBonus.toFixed(2)} ₴) клієнт уже отримав готівкою — змінити клієнта не можна`,
+        );
+    }
+    const bonusAmount = !nextId
+      ? 0
+      : op.customerId && prevBonus > 0
+        ? prevBonus
+        : computeBonus(await this.settings.getBonusConfig(), totalUah);
+    const label = (c: { name: string | null; phone: string } | null) => (c ? c.name || c.phone : '—');
+    return { customerId: nextId, bonusAmount, note: `Клієнт: ${label(prev)} → ${label(nextC)}` };
+  }
+
+  /**
+   * Касир (і адмін) — лише клієнт операції, без суми й курсу. Касиру — тільки
+   * у власній відкритій зміні. Зміна пишеться в журнал редагувань.
+   */
+  async setCustomer(id: number, customerId: number | null, user: { sub: number; role: string }) {
+    const op = await this.prisma.operation.findUnique({ where: { id }, include: { shift: true } });
     if (!op) throw new NotFoundException('Операцію не знайдено');
-    const profit =
-      dto.profit != null && Number.isFinite(Number(dto.profit)) ? Number(dto.profit) : null;
+    if (op.shift.status === 'CLOSED') throw new BadRequestException('Зміна закрита — редагування неможливе');
+    if (op.cancelled) throw new BadRequestException('Операцію скасовано (сторно) — редагування неможливе');
+    if (user.role !== 'ADMIN' && op.shift.openedById !== user.sub)
+      throw new ForbiddenException('Змінити клієнта можна лише в операції своєї зміни');
+    const cust = await this.resolveCustomerChange(op, customerId, Number(op.totalUah));
+    if (!cust) return op;
+    await this.prisma.operationEdit.create({
+      data: {
+        operationId: id, editedById: user.sub, note: cust.note,
+        prevAmount: op.amount, prevRate: op.rate, newAmount: op.amount, newRate: op.rate,
+      },
+    });
     return this.prisma.operation.update({
       where: { id },
-      data: {
-        cashierProfit: profit,
-        cashierProfitCurrency: profit != null ? (dto.currency?.trim() || 'UAH') : null,
-        cashierProfitNote: dto.note?.trim() || null,
-      },
+      data: { customerId: cust.customerId, bonusAmount: cust.bonusAmount },
     });
   }
 

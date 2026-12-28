@@ -48,6 +48,13 @@ export class TelegramService {
     }
   }
 
+  /** Особисте повідомлення в чат (клієнту бонусної програми). */
+  async sendToChat(chatId: string, message: string): Promise<boolean> {
+    const token = await this.getToken();
+    if (!token) return false;
+    return this.sendTo(token, chatId, message);
+  }
+
   /** Токен бота (з БД або env) — для постів у канали курсів. */
   private async getToken(): Promise<string> {
     const row = await this.prisma.setting.findUnique({ where: { key: 'telegram_bot_token' } });
