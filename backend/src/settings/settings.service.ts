@@ -8,6 +8,8 @@ export interface BonusNotifyConfig {
   showOperation: boolean;
   showBonus: boolean;
   showTime: boolean;
+  // Кнопка «🎁 Мої бонуси» (посилання на бота) під постами курсів у каналах.
+  channelButton: boolean;
 }
 
 export interface BonusConfig {
@@ -297,7 +299,7 @@ export class SettingsService {
 
   // Повідомлення клієнту в Telegram після операції: що саме показувати.
   async getBonusNotifyConfig(): Promise<BonusNotifyConfig> {
-    const def: BonusNotifyConfig = { enabled: false, showName: true, showOperation: true, showBonus: true, showTime: true };
+    const def: BonusNotifyConfig = { enabled: false, showName: true, showOperation: true, showBonus: true, showTime: true, channelButton: true };
     const v = await this.get('bonus_notify_config');
     if (!v) return def;
     try {
@@ -308,6 +310,7 @@ export class SettingsService {
         showOperation: p.showOperation !== false,
         showBonus: p.showBonus !== false,
         showTime: p.showTime !== false,
+        channelButton: p.channelButton !== false,
       };
     } catch {
       return def;
@@ -317,7 +320,7 @@ export class SettingsService {
   async setBonusNotifyConfig(cfg: Partial<BonusNotifyConfig>): Promise<BonusNotifyConfig> {
     const prev = await this.getBonusNotifyConfig();
     const next: BonusNotifyConfig = { ...prev };
-    for (const k of ['enabled', 'showName', 'showOperation', 'showBonus', 'showTime'] as const)
+    for (const k of ['enabled', 'showName', 'showOperation', 'showBonus', 'showTime', 'channelButton'] as const)
       if (cfg[k] !== undefined) next[k] = cfg[k] === true;
     await this.set('bonus_notify_config', JSON.stringify(next));
     return next;

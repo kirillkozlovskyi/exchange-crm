@@ -2,7 +2,7 @@ import { balanceLine, clientFlows, operationMessage } from './bonus-message';
 import { OperationsService } from '../operations/operations.service';
 
 // Повідомлення клієнту в Telegram: адмін вирішує, які блоки показувати.
-const ALL = { enabled: true, showName: true, showOperation: true, showBonus: true, showTime: true };
+const ALL = { enabled: true, showName: true, showOperation: true, showBonus: true, showTime: true, channelButton: true };
 const SELL = { type: 'SELL', currency: 'USD', amount: 100, rate: 45, totalUah: 4500, payCurrency: null, payAmount: null,
   createdAt: new Date('2026-12-28T08:45:00Z') };
 

@@ -281,7 +281,7 @@ export default function CustomersAdmin() {
 }
 
 // Повідомлення клієнту в Telegram після операції: що саме показувати.
-interface NotifyConfig { enabled: boolean; showName: boolean; showOperation: boolean; showBonus: boolean; showTime: boolean }
+interface NotifyConfig { enabled: boolean; showName: boolean; showOperation: boolean; showBonus: boolean; showTime: boolean; channelButton: boolean }
 const NOTIFY_FIELDS: { key: keyof NotifyConfig; label: string }[] = [
   { key: 'showName', label: 'Імʼя клієнта' },
   { key: 'showOperation', label: 'Дані операції' },
@@ -332,6 +332,12 @@ function NotifySettings() {
               {f.label}
             </label>
           ))}
+          <div className="text-sm font-medium text-gray-700 pt-2">Канали курсів</div>
+          <label className="flex items-center gap-2 text-sm cursor-pointer">
+            <input type="checkbox" checked={cfg.channelButton} onChange={(e) => save({ channelButton: e.target.checked })} className="w-4 h-4" />
+            Кнопка «🎁 Мої бонуси» під кожним постом з курсами
+          </label>
+          <p className="text-xs text-gray-400">Веде клієнта в бота, де він ділиться номером. Показується лише при ввімкненій бонусній програмі.</p>
           {error && <p className="text-red-500 text-sm">{error}</p>}
         </div>
         <div>

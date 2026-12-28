@@ -34,12 +34,13 @@ export class TelegramService {
   }
 
   /** Низькорівнева відправка в конкретний chat_id заданим токеном. */
-  private async sendTo(token: string, chatId: string, message: string): Promise<boolean> {
+  private async sendTo(token: string, chatId: string, message: string, reply_markup?: any): Promise<boolean> {
     try {
       await axios.post(`https://api.telegram.org/bot${token}/sendMessage`, {
         chat_id: chatId,
         text: message,
         parse_mode: 'HTML',
+        ...(reply_markup ? { reply_markup } : {}),
       });
       return true;
     } catch (e: any) {
@@ -55,6 +56,28 @@ export class TelegramService {
     return this.sendTo(token, chatId, message);
   }
 
+  /**
+   * Кнопка «🎁 Мої бонуси» під постом курсів — веде клієнта в приват бота
+   * (там він ділиться номером). Лише коли бонусна програма ввімкнена і адмін
+   * не вимкнув кнопку. Збій getMe — пост іде без кнопки.
+   */
+  private botUsername: { token: string; name: string } | null = null;
+  async bonusButton(token: string): Promise<any | undefined> {
+    const rows = await this.prisma.setting.findMany({ where: { key: { in: ['bonus_config', 'bonus_notify_config'] } } });
+    const parse = (k: string) => { try { return JSON.parse(rows.find((r) => r.key === k)?.value ?? '{}'); } catch { return {}; } };
+    if (parse('bonus_config').enabled !== true || parse('bonus_notify_config').channelButton === false) return undefined;
+    try {
+      if (this.botUsername?.token !== token) {
+        const { data } = await axios.post(`https://api.telegram.org/bot${token}/getMe`);
+        this.botUsername = { token, name: data.result.username };
+      }
+    } catch (e: any) {
+      this.logger.warn('getMe:', e?.response?.data?.description ?? e.message);
+      return undefined;
+    }
+    return { inline_keyboard: [[{ text: '🎁 Мої бонуси', url: `https://t.me/${this.botUsername!.name}?start=bonus` }]] };
+  }
+
   /** Токен бота (з БД або env) — для постів у канали курсів. */
   private async getToken(): Promise<string> {
     const row = await this.prisma.setting.findUnique({ where: { key: 'telegram_bot_token' } });
@@ -68,16 +91,17 @@ export class TelegramService {
   async postToChannels(channels: { id: string }[], message: string): Promise<{ sent: number; total: number }> {
     const token = await this.getToken();
     if (!token || !channels.length) return { sent: 0, total: channels.length };
+    const markup = await this.bonusButton(token);
     let sent = 0;
     for (const ch of channels) {
-      if (await this.sendTo(token, ch.id, message)) sent += 1;
+      if (await this.sendTo(token, ch.id, message, markup)) sent += 1;
     }
     return { sent, total: channels.length };
   }
 
   /** Відправка КАРТИНКИ (курси) у конкретний канал. */
   private async sendPhotoTo(
-    token: string, chatId: string, png: Buffer, caption?: string,
+    token: string, chatId: string, png: Buffer, caption?: string, reply_markup?: any,
   ): Promise<boolean> {
     try {
       const form = new FormData();
@@ -87,6 +111,7 @@ export class TelegramService {
         form.append('caption', caption);
         form.append('parse_mode', 'HTML');
       }
+      if (reply_markup) form.append('reply_markup', JSON.stringify(reply_markup));
       await axios.post(`https://api.telegram.org/bot${token}/sendPhoto`, form);
       return true;
     } catch (e: any) {
@@ -104,9 +129,10 @@ export class TelegramService {
   ): Promise<{ sent: number; total: number }> {
     const token = await this.getToken();
     if (!token || !items.length) return { sent: 0, total: items.length };
+    const markup = await this.bonusButton(token);
     let sent = 0;
     for (const it of items) {
-      if (await this.sendPhotoTo(token, it.id, it.png, caption)) sent += 1;
+      if (await this.sendPhotoTo(token, it.id, it.png, caption, markup)) sent += 1;
     }
     return { sent, total: items.length };
   }
@@ -117,9 +143,10 @@ export class TelegramService {
   ): Promise<{ sent: number; total: number }> {
     const token = await this.getToken();
     if (!token || !channels.length) return { sent: 0, total: channels.length };
+    const markup = await this.bonusButton(token);
     let sent = 0;
     for (const ch of channels) {
-      if (await this.sendPhotoTo(token, ch.id, png, caption)) sent += 1;
+      if (await this.sendPhotoTo(token, ch.id, png, caption, markup)) sent += 1;
     }
     return { sent, total: channels.length };
   }

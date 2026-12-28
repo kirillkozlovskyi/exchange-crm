@@ -120,7 +120,7 @@ export class SettingsController {
   @Put('bonus-notify')
   @UseGuards(RolesGuard)
   @Roles('ADMIN')
-  setBonusNotify(@Body() body: Partial<{ enabled: boolean; showName: boolean; showOperation: boolean; showBonus: boolean; showTime: boolean }>) {
+  setBonusNotify(@Body() body: Partial<{ enabled: boolean; showName: boolean; showOperation: boolean; showBonus: boolean; showTime: boolean; channelButton: boolean }>) {
     return this.settingsService.setBonusNotifyConfig(body);
   }
 
