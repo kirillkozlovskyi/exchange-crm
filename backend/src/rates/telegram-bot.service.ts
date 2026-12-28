@@ -23,7 +23,20 @@ import { balanceMessage } from '../customers/bonus-message';
  * Перший рядок — код точки; далі рядки «ВАЛЮТА купівля продаж». Зміна курсу
  * тригерить автопост у канали точки (як і зміна в адмінці).
  */
+const esc = (v: string) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const BALANCE_BTN = '💰 Мій баланс';
+const RATE_BTN = '✏️ Змінити курс';
+// Скільки бот чекає на введення курсу після вибору валюти.
+const RATE_INPUT_TTL_MS = 10 * 60 * 1000;
+
+/** «44.50 45.10», «44,5 / 45,1» → { buy, sell }; null — не схоже на пару курсів. */
+export function parseRatePair(text: string): { buy: number; sell: number } | null {
+  const m = text.trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:[\s\/;|-]\s*)(\d+(?:[.,]\d+)?)$/);
+  if (!m) return null;
+  const buy = Number(m[1].replace(',', '.'));
+  const sell = Number(m[2].replace(',', '.'));
+  return buy > 0 && sell > 0 ? { buy, sell } : null;
+}
 const CONTACT_BTN = '📱 Поділитися номером';
 
 export interface ParsedRateCommand {
@@ -76,6 +89,9 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
   // Токен, з яким зараз працює цикл. Токен вставляють в адмінці вже після
   // старту сервера — без цього бот мовчав до ручного перезапуску бекенду.
   private activeToken = '';
+  // Покрокова зміна курсу: чат адміна → що саме він зараз вводить (після
+  // вибору точки й валюти кнопками). У памʼяті: рестарт сервера просто скидає крок.
+  private rateInput = new Map<number, { target: number | 'all'; currency: string; userId: number; until: number }>();
   private warnedNoToken = false;
 
   onModuleDestroy() {
@@ -146,6 +162,7 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
         this.offset = upd.update_id + 1;
         const msg = upd.message;
         if (msg?.text || msg?.contact) await this.handle(msg).catch((e) => this.logger.error('handle:', e));
+        if (upd.callback_query) await this.handleCallback(upd.callback_query).catch((e) => this.logger.error('callback:', e));
       }
     } catch (e: any) {
       // Мережеві збої не мають валити цикл — просто чекаємо й пробуємо знову.
@@ -177,7 +194,7 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
     if (/^\/(start|help)\b/i.test(text)) {
       if (!isPrivate) return this.reply(chatId, this.helpText());
       // Адмін теж може бути клієнтом: інструкція з курсами + кнопка бонусів.
-      return admin ? this.reply(chatId, this.helpText(), await this.clientKeyboard(chatId)) : this.clientWelcome(chatId);
+      return admin ? this.reply(chatId, this.helpText(), await this.adminKeyboard(chatId)) : this.clientWelcome(chatId);
     }
     if (!admin) {
       // Звичайний текст від клієнта — підказка про бонуси; схоже на команду
@@ -190,7 +207,147 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
       );
     }
 
+    if (text === RATE_BTN || /^\/rate\b/i.test(text)) {
+      this.rateInput.delete(chatId);
+      return this.showPointPicker(chatId);
+    }
+    // Чекаємо курс після вибору валюти кнопками — «купівля продаж».
+    const pending = this.rateInput.get(chatId);
+    if (pending && pending.until > Date.now() && !text.includes('\n')) {
+      const pair = parseRatePair(text);
+      if (!pair) return this.reply(chatId, 'Надішліть два числа: <b>купівля продаж</b>, напр. <code>44.50 45.10</code>', this.cancelMarkup());
+      this.rateInput.delete(chatId);
+      return this.applyPickedRate(chatId, pending, pair);
+    }
+
     await this.handleRateCommand(chatId, text, admin.userId);
+  }
+
+  // ── Зміна курсу кнопками: точка (або всі) → валюта → курс ────────────────
+
+  private cancelMarkup() {
+    return { inline_keyboard: [[{ text: '✖️ Скасувати', callback_data: 'rx' }]] };
+  }
+
+  /** Валюти з активними курсами: точка → [{currency, buy, sell}] (лише активні валюти довідника). */
+  private async activeRates(pointIds: number[]) {
+    const codes = (await this.prisma.currency.findMany({ where: { active: true }, select: { code: true } })).map((c) => c.code);
+    return this.prisma.rate.findMany({
+      where: { exchangePointId: { in: pointIds }, status: 'ACTIVE', currency: { in: codes } },
+      select: { exchangePointId: true, currency: true, buy: true, sell: true },
+      orderBy: { currency: 'asc' },
+    });
+  }
+
+  private async showPointPicker(chatId: number, messageId?: number) {
+    const points = await this.prisma.exchangePoint.findMany({ select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } });
+    const rows = points.map((p) => [{ text: `${p.code} · ${p.name}`, callback_data: `rp:${p.id}` }]);
+    if (points.length > 1) rows.unshift([{ text: '🌐 Усі точки', callback_data: 'rp:all' }]);
+    rows.push([{ text: '✖️ Скасувати', callback_data: 'rx' }]);
+    return this.show(chatId, messageId, '✏️ <b>Зміна курсу</b>\n\nОберіть точку:', { inline_keyboard: rows });
+  }
+
+  private async showCurrencyPicker(chatId: number, messageId: number | undefined, target: number | 'all') {
+    const points = await this.prisma.exchangePoint.findMany({
+      where: target === 'all' ? {} : { id: target }, select: { id: true, name: true },
+    });
+    if (!points.length) return this.show(chatId, messageId, 'Точку не знайдено.');
+    const rates = await this.activeRates(points.map((p) => p.id));
+    const currencies = [...new Set(rates.map((r) => r.currency))];
+    if (!currencies.length) return this.show(chatId, messageId, 'У точки немає активних курсів — валюту додають в адмінці.');
+    const label = (cur: string) => {
+      if (target === 'all') return cur;
+      const r = rates.find((x) => x.currency === cur)!;
+      return `${cur} ${Number(r.buy)} / ${Number(r.sell)}`;
+    };
+    const buttons = currencies.map((c) => ({ text: label(c), callback_data: `rc:${target}:${c}` }));
+    const rows: any[] = [];
+    const perRow = target === 'all' ? 3 : 2;
+    for (let i = 0; i < buttons.length; i += perRow) rows.push(buttons.slice(i, i + perRow));
+    rows.push([{ text: '⬅️ Інша точка', callback_data: 'rs' }, { text: '✖️ Скасувати', callback_data: 'rx' }]);
+    const title = target === 'all' ? 'Усі точки' : points[0].name;
+    return this.show(chatId, messageId, `✏️ <b>${esc(title)}</b>\n\nОберіть валюту:`, { inline_keyboard: rows });
+  }
+
+  private async askRate(chatId: number, messageId: number | undefined, target: number | 'all', currency: string, userId: number) {
+    const points = await this.prisma.exchangePoint.findMany({
+      where: target === 'all' ? {} : { id: target }, select: { id: true, name: true }, orderBy: { code: 'asc' },
+    });
+    const rates = (await this.activeRates(points.map((p) => p.id))).filter((r) => r.currency === currency);
+    const now = rates.map((r) => {
+      const p = points.find((x) => x.id === r.exchangePointId);
+      return `${esc(p?.name ?? '')}: ${Number(r.buy)} / ${Number(r.sell)}`;
+    });
+    this.rateInput.set(chatId, { target, currency, userId, until: Date.now() + RATE_INPUT_TTL_MS });
+    return this.show(chatId, messageId,
+      `✏️ <b>${currency}</b> — ${target === 'all' ? `усі точки з цією валютою (${rates.length})` : esc(points[0]?.name ?? '')}\n\n` +
+      `Зараз (купівля / продаж):\n${now.join('\n')}\n\n` +
+      `Надішліть новий курс: <b>купівля продаж</b>\nнапр. <code>44.50 45.10</code>`,
+      this.cancelMarkup());
+  }
+
+  private async applyPickedRate(
+    chatId: number, st: { target: number | 'all'; currency: string; userId: number }, pair: { buy: number; sell: number },
+  ) {
+    const points = await this.prisma.exchangePoint.findMany({
+      where: st.target === 'all' ? {} : { id: st.target }, select: { id: true, name: true }, orderBy: { code: 'asc' },
+    });
+    // «Усі точки» — лише ті, де ця валюта вже торгується: не додаємо її туди, де її немає.
+    const has = new Set((await this.activeRates(points.map((p) => p.id))).filter((r) => r.currency === st.currency).map((r) => r.exchangePointId));
+    const targets = st.target === 'all' ? points.filter((p) => has.has(p.id)) : points;
+    const ok: string[] = [];
+    const errors: string[] = [];
+    for (const p of targets) {
+      try {
+        await this.rates.upsert({ exchangePointId: p.id, currency: st.currency, buy: pair.buy, sell: pair.sell }, st.userId);
+        ok.push(esc(p.name));
+      } catch (e: any) {
+        errors.push(`${esc(p.name)} — ${esc(e?.message ?? 'помилка')}`);
+      }
+    }
+    let out = ok.length
+      ? `✅ <b>${st.currency}</b> ${pair.buy.toFixed(2)} / ${pair.sell.toFixed(2)}\n${ok.join(', ')}`
+      : '⚠️ Курс не змінено.';
+    if (errors.length) out += `\n\n⚠️ Помилки:\n${errors.join('\n')}`;
+    return this.reply(chatId, out, { inline_keyboard: [[
+      { text: '✏️ Ще валюта', callback_data: `rp:${st.target}` },
+      { text: '🏪 Інша точка', callback_data: 'rs' },
+    ]] });
+  }
+
+  /** Нове повідомлення або редагування того, під яким натиснули кнопку (без «смітника» в чаті). */
+  private async show(chatId: number, messageId: number | undefined, text: string, reply_markup?: any) {
+    if (!messageId) return this.reply(chatId, text, reply_markup);
+    try {
+      await this.api('editMessageText', { chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML', ...(reply_markup ? { reply_markup } : {}) });
+    } catch {
+      await this.reply(chatId, text, reply_markup);
+    }
+  }
+
+  private async handleCallback(cq: any) {
+    const chatId = cq.message?.chat?.id;
+    const messageId = cq.message?.message_id;
+    const data: string = cq.data ?? '';
+    void this.api('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
+    if (!chatId || !/^r[psxc]/.test(data)) return;
+    // Ті самі права, що й для текстових команд: лише адміни бота.
+    const admin = (await this.settings.getBotAdmins()).find((a) => a.tgId === cq.from?.id);
+    if (!admin) return this.reply(chatId, `⛔ Немає доступу. Ваш Telegram ID: <code>${cq.from?.id}</code>`);
+    this.rateInput.delete(chatId);
+    if (data === 'rx') return this.show(chatId, messageId, 'Зміну курсу скасовано.');
+    if (data === 'rs') return this.showPointPicker(chatId, messageId);
+    const t = (v: string): number | 'all' => (v === 'all' ? 'all' : Number(v));
+    let m = data.match(/^rp:(all|\d+)$/);
+    if (m) return this.showCurrencyPicker(chatId, messageId, t(m[1]));
+    m = data.match(/^rc:(all|\d+):([A-Z0-9]{2,10})$/);
+    if (m) return this.askRate(chatId, messageId, t(m[1]), m[2], admin.userId);
+  }
+
+  /** Клавіатура адміна: «Змінити курс» + (якщо програма діє) кнопка бонусів. */
+  private async adminKeyboard(chatId: number) {
+    const client = await this.clientKeyboard(chatId);
+    return { ...(client ?? { resize_keyboard: true }), keyboard: [[{ text: RATE_BTN }], ...(client?.keyboard ?? [])], one_time_keyboard: false };
   }
 
   /** Парсить і застосовує зміну курсів. */
@@ -294,8 +451,9 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
       getCustomerBalance(this.prisma, customer.id), this.settings.getBonusConfig(), this.settings.getBonusNotifyConfig(),
     ]);
     // Галочка «Імʼя клієнта» в адмінці діє на ВСІ повідомлення бота.
+    const isAdmin = (await this.settings.getBotAdmins()).some((a) => a.tgId === chatId);
     return this.reply(chatId, balanceMessage(notify.showName ? customer.name : null, bal, cfg.minOps),
-      { keyboard: [[{ text: BALANCE_BTN }]], resize_keyboard: true });
+      { keyboard: [...(isAdmin ? [[{ text: RATE_BTN }]] : []), [{ text: BALANCE_BTN }]], resize_keyboard: true });
   }
 
   private helpText(): string {
@@ -304,7 +462,8 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
       'Надішліть код точки й курси, кожна валюта з нового рядка:\n\n' +
       '<code>Т2\nUSD 44.50 45.10\nEUR 51.00 51.80</code>\n\n' +
       'Формат рядка: <b>ВАЛЮТА купівля продаж</b>.\n' +
-      'Курси одразу оновляться в точці й опублікуються в її канали.\n\n' +
+      'Або натисніть <b>✏️ Змінити курс</b> — точка (або всі), валюта й курс кнопками.\n\n' +
+      'Курси одразу оновляться в точці. Публікація в канали — кнопкою «Опублікувати» в адмінці.\n\n' +
       '/id — показати ваш Telegram ID.'
     );
   }

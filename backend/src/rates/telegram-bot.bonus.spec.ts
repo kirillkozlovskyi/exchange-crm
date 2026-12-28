@@ -98,7 +98,8 @@ describe('Telegram-бот — бонуси клієнта', () => {
     const { bot, sent } = setup(null, [{ tgId: 77, userId: 1 }]);
     await bot.handle({ chat: { id: 500, type: 'private' }, from: { id: 77 }, text: '/start' });
     expect(sent()[0].text).toContain('Бот зміни курсів');
-    expect(sent()[0].reply_markup.keyboard[0][0].request_contact).toBe(true);
+    expect(sent()[0].reply_markup.keyboard[0][0].text).toBe("✏️ Змінити курс"); // адмін: спершу кнопка курсу
+    expect(sent()[0].reply_markup.keyboard[1][0].request_contact).toBe(true);
   });
 });
 
