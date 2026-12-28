@@ -460,6 +460,17 @@ export class OperationsService {
         `Сторно можливе лише протягом ${windowMinutes} хв після операції`,
       );
 
+    // Сторно забирає бонус операції. Якщо клієнт його вже отримав готівкою,
+    // баланс пішов би в мінус — як і при зміні клієнта, забороняємо.
+    const bonus = Number(op.bonusAmount ?? 0);
+    if (op.customerId && bonus > 0) {
+      const { balance } = await getCustomerBalance(this.prisma, op.customerId);
+      if (balance + 0.004 < bonus)
+        throw new BadRequestException(
+          `Бонус цієї операції (${bonus.toFixed(2)} ₴) клієнт уже отримав готівкою — сторно неможливе. Спершу сторнуйте видачу кешбеку`,
+        );
+    }
+
     const res = await this.prisma.operation.update({
       where: { id },
       data: { cancelled: true, cancelNote: note ?? null },

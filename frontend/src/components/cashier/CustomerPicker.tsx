@@ -21,6 +21,9 @@ export interface Customer {
 // autocomplete="off" Chrome для адрес ігнорує — тому невідомий токен.
 const NO_AUTOFILL = { autoComplete: 'crm-off', autoCorrect: 'off', spellCheck: false, 'data-lpignore': 'true', 'data-form-type': 'other' } as const;
 
+// Як на сервері (customers.service MAX_PRIOR_OPS): паперова картка — 12 наліпок.
+export const MAX_PRIOR_OPS = 12;
+
 export interface BonusConfig { enabled: boolean; mode: 'FIXED' | 'PERCENT'; value: number; minOps?: number }
 
 // Правило бонусів потрібне кільком екземплярам пікера (поріг наліпок) —
@@ -196,7 +199,7 @@ function PickerBody({
             className="border border-gray-300 rounded px-2 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400" />
           <label className="flex items-center justify-between gap-2 text-gray-600">
             <span>Попередні операції <span className="text-gray-400">(до системи)</span></span>
-            <input type="number" min="0" step="1" value={initialOps} onChange={(e) => setInitialOps(e.target.value.replace(/\D/g, ''))}
+            <input type="number" min="0" max={MAX_PRIOR_OPS} step="1" value={initialOps} onChange={(e) => setInitialOps(String(Math.min(MAX_PRIOR_OPS, parseInt(e.target.value.replace(/\D/g, '')) || 0) || ''))}
               placeholder="0" inputMode="numeric" {...NO_AUTOFILL} name="crm-customer-stickers"
               className="w-20 border border-gray-300 rounded px-2 py-2 text-right focus:outline-none focus:ring-2 focus:ring-blue-400" />
           </label>
@@ -341,7 +344,7 @@ function CustomerCard({ customer, shiftId, onClose, onFresh, onPaid }: {
           <div className="bg-gray-50 rounded-lg py-2"><div className="text-[11px] text-gray-500">Видано</div><div className="font-semibold">{fmtMoney(c.paidOut ?? 0)} ₴</div></div>
           <div className="bg-blue-50 rounded-lg py-2"><div className="text-[11px] text-gray-500">Баланс</div><div className="font-bold text-blue-700">{fmtMoney(c.balance)} ₴</div></div>
         </div>
-        {!(c.paidOut ?? 0) && <PriorOpsBox customer={c} cfg={cfg} onAdded={(u) => { setC(u); onFresh(u); }} />}
+        {!(c.paidOut ?? 0) && (c.initialOps ?? 0) < MAX_PRIOR_OPS && <PriorOpsBox customer={c} cfg={cfg} onAdded={(u) => { setC(u); onFresh(u); }} />}
         {c.balance > 0 || c.paidOut ? (
           <BonusPayoutBox customer={c} shiftId={shiftId} note="Кешбек клієнту"
             onPaid={(u) => { setC(u); onPaid(u); }} />
@@ -363,6 +366,7 @@ function PriorOpsBox({ customer, cfg, onAdded }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const num = parseInt(n) || 0;
+  const priorLeft = Math.max(0, MAX_PRIOR_OPS - (customer.initialOps ?? 0));
   const add = async () => {
     if (!(num > 0)) return;
     if (!window.confirm(`Додати ${num} попередніх операцій клієнту ${customer.name || customer.phone}?`)) return;
@@ -380,10 +384,10 @@ function PriorOpsBox({ customer, cfg, onAdded }: {
     <div className="border border-gray-200 rounded-lg p-3 space-y-2">
       <div className="flex items-center justify-between">
         <span className="font-semibold text-gray-700">Попередні операції</span>
-        <span className="text-xs text-gray-500">враховано: {customer.initialOps ?? 0}</span>
+        <span className="text-xs text-gray-500">враховано: {customer.initialOps ?? 0} з {MAX_PRIOR_OPS}</span>
       </div>
       <div className="flex gap-2">
-        <input type="number" min="1" step="1" value={n} onChange={(e) => setN(e.target.value.replace(/\D/g, ''))}
+        <input type="number" min="1" max={priorLeft} step="1" value={n} onChange={(e) => setN(String(Math.min(priorLeft, parseInt(e.target.value.replace(/\D/g, '')) || 0) || ''))}
           placeholder="скільки" inputMode="numeric" {...NO_AUTOFILL} name="crm-customer-prior"
           className="w-24 border border-gray-300 rounded-lg px-2 py-2 text-right focus:outline-none focus:ring-2 focus:ring-blue-400" />
         <button type="button" onClick={add} disabled={busy || !(num > 0)}

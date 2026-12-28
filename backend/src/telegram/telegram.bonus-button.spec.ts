@@ -47,3 +47,45 @@ describe('Кнопка бонусів під постами курсів', () =>
     expect(res.sent).toBe(1);
   });
 });
+
+describe('Причина невдалої публікації — адміну, а не лише в логи', () => {
+  it('Telegram відмовив → у відповіді зрозуміла причина', async () => {
+    mocked.post.mockReset();
+    mocked.post.mockImplementation((url: string) => url.endsWith('/getMe')
+      ? Promise.resolve({ data: { result: { username: 'b' } } })
+      : Promise.reject({ response: { data: { description: 'Bad Request: chat not found' } } }));
+    const res = await svc({ bonus_config: { enabled: false } }).postToChannels([{ id: '@kurs_test_123' }], 'x');
+    expect(res).toEqual({ sent: 0, total: 1, errors: ['@kurs_test_123: Чат або канал не знайдено — перевірте ID; бот має бути доданий у канал адміном'] });
+  });
+
+  it('типові відповіді Telegram перекладено на дії', () => {
+    const { explainTelegramError: e } = require('./telegram.service');
+    expect(e('Unauthorized')).toContain('Токен бота недійсний');
+    expect(e("Forbidden: bots can't send messages to bots")).toContain('ID бота');
+    expect(e("Forbidden: bot can't initiate conversation with a user")).toContain('«Старт»');
+    expect(e('Bad Request: not enough rights to send photos to the chat')).toContain('не адмін каналу');
+  });
+});
+
+describe('Помилки відправки не змішуються між викликами', () => {
+  it('невдала відправка клієнту не потрапляє в причини публікації в канал', async () => {
+    mocked.post.mockReset();
+    mocked.post.mockImplementation((url: string, body: any) => url.endsWith('/sendMessage') && body?.chat_id === 'client'
+      ? Promise.reject({ response: { data: { description: 'Forbidden: bot was blocked by the user' } } })
+      : Promise.resolve({ data: { ok: true, result: { username: 'b' } } }));
+    const s = svc({ bonus_config: { enabled: false } });
+    await s.sendToChat('client', 'x');
+    const res = await s.postToChannels([{ id: '@ch' }], 'x');
+    expect(res).toEqual({ sent: 1, total: 1, errors: [] });
+  });
+
+  it('тестове повідомлення повертає свою причину', async () => {
+    mocked.post.mockReset();
+    mocked.post.mockRejectedValue({ response: { data: { description: 'Unauthorized' } } });
+    const prisma: any = { setting: { findMany: jest.fn().mockResolvedValue([
+      { key: 'telegram_bot_token', value: 'T' }, { key: 'telegram_chat_id', value: '1' }]) } };
+    const res = await new TelegramService(prisma).sendWithError('x');
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('Токен бота недійсний');
+  });
+});

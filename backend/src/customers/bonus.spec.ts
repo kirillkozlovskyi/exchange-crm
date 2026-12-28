@@ -417,7 +417,7 @@ describe('CustomersService', () => {
   it('редагування: імʼя обрізається, телефон нормалізується до 380…', async () => {
     const prisma = editPrisma(null);
     await new CustomersService(prisma as any, svcSettings()).update(5, { name: ' Іван Петрович ', phone: '+38 (050) 111-22-33' });
-    expect(prisma.customer.update.mock.calls[0][0].data).toEqual({ name: 'Іван Петрович', phone: '380501112233' });
+    expect(prisma.customer.update.mock.calls[0][0].data).toEqual({ name: 'Іван Петрович', phone: '380501112233', telegramChatId: null });
   });
 
   it('редагування: номер іншого клієнта → 409, щоб не злити два бонусні баланси', async () => {
@@ -441,6 +441,21 @@ describe('CustomersService', () => {
     const prisma = priorPrisma(1);
     await expect(new CustomersService(prisma as any, svcSettings()).addPriorOps(5, 7)).rejects.toThrow(/до першої видачі/);
     expect(prisma.customer.update).not.toHaveBeenCalled();
+  });
+
+  it('паперова картка — 12 наліпок: більше 12 попередніх операцій разом не можна (бонус ≤ ставка × 12)', async () => {
+    const prisma = priorPrisma(0);
+    prisma.customer.findUnique.mockResolvedValue({ id: 5, phone: '380671234567', name: 'Іван', initialOps: 10, initialBonus: 10 });
+    await expect(new CustomersService(prisma as any, svcSettings()).addPriorOps(5, 3)).rejects.toThrow(/не більше 12.*уже додано 10, можна ще 2/);
+    expect(prisma.customer.update).not.toHaveBeenCalled();
+    await new CustomersService(prisma as any, svcSettings()).addPriorOps(5, 2);
+    expect(prisma.customer.update).toHaveBeenCalled();
+  });
+
+  it('при додаванні клієнта — теж не більше 12 попередніх операцій', async () => {
+    const prisma: any = { ...balanceStubs, customer: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() } };
+    await expect(new CustomersService(prisma, svcSettings()).create({ phone: '0671112299', initialOps: 1000 })).rejects.toThrow(/не більше 12/);
+    expect(prisma.customer.create).not.toHaveBeenCalled();
   });
 
   it('0 або дробове число операцій — помилка', async () => {
@@ -556,5 +571,81 @@ describe('CustomersService', () => {
     await new CustomersService(prisma as any, svcSettings({ enabled: true, mode: 'PERCENT', value: 0.1, minOps: 10 }))
       .create({ phone: '0671112244', initialOps: 7 }).catch(() => {});
     expect(prisma.customer.create.mock.calls[0][0].data).toMatchObject({ initialOps: 7, initialBonus: 0 });
+  });
+});
+
+// ── Знахідки код-ревью ───────────────────────────────────────────────────
+
+describe('Сторно операції з бонусом', () => {
+  function stornoPrisma(balance: { accrued: number; paidOut: number }) {
+    const prisma: any = {
+      operation: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 1, customerId: 9, bonusAmount: 10, cancelled: false, createdAt: new Date(), shiftId: 1, shift: { status: 'OPEN' },
+        }),
+        update: jest.fn(({ data }: any) => Promise.resolve({ id: 1, ...data })),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { bonusAmount: balance.accrued } }),
+        count: jest.fn().mockResolvedValue(1),
+      },
+      customer: { findUnique: jest.fn().mockResolvedValue({ initialOps: 0, initialBonus: 0 }) },
+      cashMovement: {
+        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: balance.paidOut } }),
+        findFirst: jest.fn().mockResolvedValue(balance.paidOut ? { createdAt: new Date() } : null),
+      },
+    };
+    const settings = { getStornoWindowMinutes: jest.fn().mockResolvedValue(30) };
+    return { s: new OperationsService(prisma, settings as any, profitStub as any), prisma };
+  }
+
+  it('бонус уже видано готівкою → сторно заборонено (інакше баланс клієнта в мінус)', async () => {
+    const { s, prisma } = stornoPrisma({ accrued: 10, paidOut: 10 });
+    await expect(s.storno(1, 7)).rejects.toThrow(/уже отримав готівкою — сторно неможливе/);
+    expect(prisma.operation.update).not.toHaveBeenCalled();
+  });
+
+  it('бонус ще на балансі → сторно проходить і бонус знімається', async () => {
+    const { s, prisma } = stornoPrisma({ accrued: 10, paidOut: 0 });
+    await s.storno(1, 7);
+    expect(prisma.operation.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ cancelled: true }) }));
+  });
+});
+
+describe('Зміна телефону клієнта і Telegram', () => {
+  function prismaFor(currentPhone: string) {
+    return {
+      ...{
+        operation: { aggregate: jest.fn().mockResolvedValue({ _sum: { bonusAmount: 0 } }), count: jest.fn().mockResolvedValue(0) },
+        cashMovement: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }), findFirst: jest.fn().mockResolvedValue(null) },
+        telegramContact: { findFirst: jest.fn().mockResolvedValue(null) },
+      },
+      customer: {
+        findUnique: jest.fn(({ where }: any) => Promise.resolve(where.phone ? null
+          : { id: 5, phone: currentPhone, name: 'Іван', telegramChatId: '777', initialOps: 0, initialBonus: 0 })),
+        update: jest.fn(({ data }: any) => Promise.resolve({ id: 5, phone: currentPhone, name: 'Іван', telegramChatId: '777', ...data })),
+      },
+    } as any;
+  }
+  const st = { getBonusConfig: jest.fn(), getBonusNotifyConfig: jest.fn().mockResolvedValue({ showName: true }) } as any;
+
+  it('виправили номер на інший → чат, привʼязаний через старий номер, відвʼязується', async () => {
+    const prisma = prismaFor('380671234567');
+    await new CustomersService(prisma, st).update(5, { phone: '0501112233' });
+    expect(prisma.customer.update.mock.calls[0][0].data).toEqual({ phone: '380501112233', telegramChatId: null });
+  });
+
+  it('той самий номер (лише інший формат) → привʼязка лишається', async () => {
+    const prisma = prismaFor('380671234567');
+    await new CustomersService(prisma, st).update(5, { phone: '+38 067 123 45 67' });
+    expect(prisma.customer.update.mock.calls[0][0].data).toEqual({ phone: '380671234567' });
+  });
+});
+
+describe('Режим «% від суми» тимчасово вимкнено', () => {
+  it('увімкнути % не можна — сервер відмовляє', async () => {
+    const { SettingsService } = require('../settings/settings.service');
+    const prisma: any = { setting: { findUnique: jest.fn().mockResolvedValue({ value: JSON.stringify({ enabled: true, mode: 'FIXED', value: 1 }) }), upsert: jest.fn() } };
+    const s = new SettingsService(prisma);
+    await expect(s.setBonusConfig({ mode: 'PERCENT', value: 1 })).rejects.toThrow(/тимчасово недоступний/);
+    expect(prisma.setting.upsert).not.toHaveBeenCalled();
   });
 });

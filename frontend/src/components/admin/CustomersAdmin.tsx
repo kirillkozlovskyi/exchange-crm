@@ -61,7 +61,10 @@ function BonusSettings() {
         <select value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as BonusConfig['mode'] })}
           className="border border-gray-300 rounded px-2 py-1">
           <option value="FIXED">Фіксовано ₴ за операцію</option>
-          <option value="PERCENT">% від суми операції (₴)</option>
+          {/* Режим «% від суми» тимчасово прихований (рішення власника 2026-12-28):
+              не вирішено, як перераховувати бонус при редагуванні суми. Показуємо
+              лише якщо він уже збережений — щоб можна було перейти на фіксований. */}
+          {saved.mode === 'PERCENT' && <option value="PERCENT">% від суми операції (₴)</option>}
         </select>
         <input type="number" min="0" step={draft.mode === 'PERCENT' ? '0.01' : '1'} value={draft.value}
           onChange={(e) => setDraft({ ...draft, value: Number(e.target.value) })}
@@ -290,37 +293,46 @@ const NOTIFY_FIELDS: { key: keyof NotifyConfig; label: string }[] = [
 ];
 
 function NotifySettings() {
+  // cfg — чернетка (галочки й приклад), saved — те, що на сервері.
+  // Зберігається лише кнопкою «Зберегти», щоб було видно, що збереглось.
   const [cfg, setCfg] = useState<NotifyConfig | null>(null);
+  const [saved, setSaved] = useState<NotifyConfig | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
-  useEffect(() => { api.get('/settings/bonus-notify').then(({ data }) => setCfg(data)).catch(() => {}); }, []);
+  useEffect(() => { api.get('/settings/bonus-notify').then(({ data }) => { setCfg(data); setSaved(data); }).catch(() => {}); }, []);
   // Поріг зняття — рядок «Зняти бонуси можна через…» є лише коли він увімкнений.
   const [bonusMinOps, setBonusMinOps] = useState(0);
   useEffect(() => { api.get('/settings/bonus').then(({ data }) => setBonusMinOps(Math.max(0, data.minOps || 0))).catch(() => {}); }, []);
-  if (!cfg) return null;
-  const save = async (patch: Partial<NotifyConfig>) => {
-    setError('');
+  if (!cfg || !saved) return null;
+  const dirty = (Object.keys(cfg) as (keyof NotifyConfig)[]).some((k) => cfg[k] !== saved[k]);
+  const set = (patch: Partial<NotifyConfig>) => { setCfg({ ...cfg, ...patch }); setMsg(''); };
+  const save = async () => {
+    setBusy(true); setError(''); setMsg('');
     try {
-      const { data } = await api.put('/settings/bonus-notify', patch);
-      setCfg(data);
+      const { data } = await api.put('/settings/bonus-notify', cfg);
+      setCfg(data); setSaved(data); setMsg('✓ Збережено');
     } catch (e: any) {
       setError(e.response?.data?.message || 'Не вдалося зберегти');
+    } finally {
+      setBusy(false);
     }
   };
   const lines = [
     cfg.showName ? '<b>Дякуємо за обмін, Миколай!</b>' : '<b>Дякуємо за обмін!</b>',
-    cfg.showOperation && '💱 4 500,00 грн → 100,00 USD',
-    cfg.showOperation && '📈 Курс: 45',
+    cfg.showOperation && '💱 20,00 USD → 851,60 грн',
+    cfg.showOperation && '📈 Курс: 42.58',
     cfg.showBonus && '🎁 Нараховано бонусів: 1,00 грн',
-    cfg.showBonus && '💰 Ваш бонусний баланс: <b>8,00 грн</b>',
-    cfg.showBonus && bonusMinOps > 0 && `⏳ Зняти бонуси можна через ${Math.min(2, bonusMinOps)} ${bonusMinOps === 1 ? 'операцію' : 'операції'} (${Math.max(0, bonusMinOps - 2)} з ${bonusMinOps})`,
-    cfg.showTime && '🕐 28.12.2026 10:45',
+    cfg.showBonus && '💰 Ваш бонусний баланс: <b>3,00 грн</b>',
+    cfg.showBonus && bonusMinOps > 0 && (bonusMinOps > 3 ? `⏳ Зняти бонуси можна через ${bonusMinOps - 3} ${opsWord(bonusMinOps - 3)} (3 з ${bonusMinOps})` : '✅ Бонуси можна зняти в касі'),
+    cfg.showTime && '🕐 28.12.2026 12:31',
   ].filter(Boolean) as string[];
   return (
     <div className="bg-white rounded-xl shadow p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-lg">Повідомлення клієнту в Telegram</h3>
         <label className="flex items-center gap-2 text-sm cursor-pointer">
-          <input type="checkbox" checked={cfg.enabled} onChange={(e) => save({ enabled: e.target.checked })} className="w-4 h-4" />
+          <input type="checkbox" checked={cfg.enabled} onChange={(e) => set({ enabled: e.target.checked })} className="w-4 h-4" />
           Надсилати після кожної операції
         </label>
       </div>
@@ -333,17 +345,16 @@ function NotifySettings() {
           <div className="text-sm font-medium text-gray-700">Що показувати</div>
           {NOTIFY_FIELDS.map((f) => (
             <label key={f.key} className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" checked={cfg[f.key]} onChange={(e) => save({ [f.key]: e.target.checked })} className="w-4 h-4" />
+              <input type="checkbox" checked={cfg[f.key]} onChange={(e) => set({ [f.key]: e.target.checked })} className="w-4 h-4" />
               {f.label}
             </label>
           ))}
           <div className="text-sm font-medium text-gray-700 pt-2">Канали курсів</div>
           <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input type="checkbox" checked={cfg.channelButton} onChange={(e) => save({ channelButton: e.target.checked })} className="w-4 h-4" />
+            <input type="checkbox" checked={cfg.channelButton} onChange={(e) => set({ channelButton: e.target.checked })} className="w-4 h-4" />
             Кнопка «🎁 Мої бонуси» під кожним постом з курсами
           </label>
           <p className="text-xs text-gray-400">Веде клієнта в бота, де він ділиться номером. Показується лише при ввімкненій бонусній програмі.</p>
-          {error && <p className="text-red-500 text-sm">{error}</p>}
         </div>
         <div>
           <div className="text-sm font-medium text-gray-700 mb-2">Приклад повідомлення</div>
@@ -353,6 +364,28 @@ function NotifySettings() {
           {!cfg.enabled && <p className="text-xs text-gray-400 mt-1">Вимкнено — бот відповідає лише на «Мій баланс».</p>}
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-3 border-t pt-3">
+        <button type="button" onClick={save} disabled={busy || !dirty}
+          className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded-lg disabled:opacity-50">
+          {busy ? 'Збереження…' : 'Зберегти'}
+        </button>
+        {dirty && (
+          <>
+            <button type="button" onClick={() => { setCfg(saved); setMsg(''); }} className="text-sm text-gray-500 hover:underline">Скасувати зміни</button>
+            <span className="text-sm text-amber-600">Є незбережені зміни</span>
+          </>
+        )}
+        {!dirty && msg && <span className="text-sm text-green-600">{msg}</span>}
+        {error && <span className="text-sm text-red-500">{error}</span>}
+      </div>
     </div>
   );
+}
+
+// Як у боті (bonus-message.ts): після «через» — «1 операцію», «2 операції», «5 операцій».
+function opsWord(n: number): string {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return 'операцію';
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return 'операції';
+  return 'операцій';
 }

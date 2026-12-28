@@ -393,7 +393,7 @@ function TelegramSettings() {
       const { data } = await api.post('/settings/telegram/test');
       setMsg(data.ok
         ? { ok: true, text: '✅ Надіслано — перевірте Telegram' }
-        : { ok: false, text: 'Не вдалося надіслати. Перевірте токен і chat ID (і чи натиснули Start у бота).' });
+        : { ok: false, text: `Не вдалося надіслати: ${data.error || 'перевірте токен і chat ID (і чи натиснули Start у бота)'}` });
     } finally { setBusy(false); }
   };
 
@@ -473,18 +473,18 @@ function TelegramSettings() {
             <input
               type="text" value={c.id} onChange={(e) => setChannel(i, 'id', e.target.value)}
               placeholder="@channel або -100..."
-              className="flex-1 min-w-[160px] border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+              className="w-60 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
             />
             <input
               type="text" value={c.label} onChange={(e) => setChannel(i, 'label', e.target.value)}
               placeholder="назва (необов.)"
-              className="w-28 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+              className="w-44 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
             />
             {/* Точка каналу: пост іде сюди при зміні курсу саме цієї точки. */}
             <select
               value={c.pointId ?? ''} onChange={(e) => setChannel(i, 'pointId', e.target.value ? Number(e.target.value) : null)}
               title="Точка каналу"
-              className="w-32 border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+              className="w-52 border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
             >
               <option value="">усі точки</option>
               {points.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -493,7 +493,7 @@ function TelegramSettings() {
             <select
               value={c.theme ?? ''} onChange={(e) => setChannel(i, 'theme', e.target.value)}
               title="Стиль картки цього каналу"
-              className="w-36 border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+              className="w-52 border border-gray-300 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
             >
               <option value="">— загальний стиль</option>
               <option value="classic">Класика</option>

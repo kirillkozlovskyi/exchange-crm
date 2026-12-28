@@ -287,6 +287,10 @@ export class SettingsService {
     const minOps = cfg.minOps !== undefined ? Math.floor(Number(cfg.minOps)) : prev.minOps;
     if (!Number.isFinite(minOps) || minOps < 0)
       throw new BadRequestException('Кількість операцій для видачі має бути цілим числом ≥ 0');
+    // Режим % тимчасово вимкнено (рішення власника 2026-12-28): не вирішено,
+    // як перераховувати бонус при редагуванні суми. Код режиму лишається.
+    if (cfg.mode === 'PERCENT' && prev.mode !== 'PERCENT')
+      throw new BadRequestException('Режим «% від суми» тимчасово недоступний — використовуйте фіксовану суму за операцію');
     const next: BonusConfig = {
       enabled: cfg.enabled !== undefined ? cfg.enabled === true : prev.enabled,
       mode: cfg.mode ? (cfg.mode === 'PERCENT' ? 'PERCENT' : 'FIXED') : prev.mode,

@@ -23,18 +23,28 @@ export class TelegramService {
     return token && chatId ? { token, chatId } : null;
   }
 
-  /** Надіслати повідомлення. Повертає true/false (для тест-кнопки в адмінці). */
+  /** Надіслати повідомлення власнику. Повертає true/false. */
   async send(message: string): Promise<boolean> {
+    return (await this.sendWithError(message)).ok;
+  }
+
+  /** Те саме з причиною невдачі — для кнопки «Надіслати тестове». */
+  async sendWithError(message: string): Promise<{ ok: boolean; error?: string }> {
     const cfg = await this.getConfig();
     if (!cfg) {
       this.logger.warn('Telegram не налаштовано — пропускаємо сповіщення');
-      return false;
+      return { ok: false, error: 'Не задано токен бота або Chat ID' };
     }
-    return this.sendTo(cfg.token, cfg.chatId, message);
+    const error = await this.sendTo(cfg.token, cfg.chatId, message);
+    return error ? { ok: false, error } : { ok: true };
   }
 
-  /** Низькорівнева відправка в конкретний chat_id заданим токеном. */
-  private async sendTo(token: string, chatId: string, message: string, reply_markup?: any): Promise<boolean> {
+  /**
+   * Низькорівнева відправка в конкретний chat_id заданим токеном.
+   * Повертає null при успіху або зрозумілу причину невдачі — кожен виклик
+   * свою (спільний стан змішував би помилки паралельних відправок).
+   */
+  private async sendTo(token: string, chatId: string, message: string, reply_markup?: any): Promise<string | null> {
     try {
       await axios.post(`https://api.telegram.org/bot${token}/sendMessage`, {
         chat_id: chatId,
@@ -42,10 +52,11 @@ export class TelegramService {
         parse_mode: 'HTML',
         ...(reply_markup ? { reply_markup } : {}),
       });
-      return true;
+      return null;
     } catch (e: any) {
-      this.logger.error(`Помилка Telegram (${chatId}):`, e?.response?.data?.description ?? e.message);
-      return false;
+      const desc = e?.response?.data?.description ?? e.message;
+      this.logger.error(`Помилка Telegram (${chatId}):`, desc);
+      return explainTelegramError(desc);
     }
   }
 
@@ -53,7 +64,7 @@ export class TelegramService {
   async sendToChat(chatId: string, message: string): Promise<boolean> {
     const token = await this.getToken();
     if (!token) return false;
-    return this.sendTo(token, chatId, message);
+    return (await this.sendTo(token, chatId, message)) === null;
   }
 
   /**
@@ -88,21 +99,24 @@ export class TelegramService {
    * Публікація повідомлення в кілька каналів (курси). Повертає, у скільки
    * каналів надіслано успішно / скільки всього.
    */
-  async postToChannels(channels: { id: string }[], message: string): Promise<{ sent: number; total: number }> {
+  async postToChannels(channels: { id: string }[], message: string): Promise<{ sent: number; total: number; errors?: string[] }> {
     const token = await this.getToken();
-    if (!token || !channels.length) return { sent: 0, total: channels.length };
+    const errors: string[] = [];
+    if (!token) return { sent: 0, total: channels.length, errors: channels.length ? ['Токен бота не налаштовано'] : [] };
+    if (!channels.length) return { sent: 0, total: 0 };
     const markup = await this.bonusButton(token);
     let sent = 0;
     for (const ch of channels) {
-      if (await this.sendTo(token, ch.id, message, markup)) sent += 1;
+      const err = await this.sendTo(token, ch.id, message, markup);
+      if (err) errors.push(`${ch.id}: ${err}`); else sent += 1;
     }
-    return { sent, total: channels.length };
+    return { sent, total: channels.length, errors };
   }
 
   /** Відправка КАРТИНКИ (курси) у конкретний канал. */
   private async sendPhotoTo(
     token: string, chatId: string, png: Buffer, caption?: string, reply_markup?: any,
-  ): Promise<boolean> {
+  ): Promise<string | null> {
     try {
       const form = new FormData();
       form.append('chat_id', chatId);
@@ -113,10 +127,11 @@ export class TelegramService {
       }
       if (reply_markup) form.append('reply_markup', JSON.stringify(reply_markup));
       await axios.post(`https://api.telegram.org/bot${token}/sendPhoto`, form);
-      return true;
+      return null;
     } catch (e: any) {
-      this.logger.error(`Помилка Telegram sendPhoto (${chatId}):`, e?.response?.data?.description ?? e.message);
-      return false;
+      const desc = e?.response?.data?.description ?? e.message;
+      this.logger.error(`Помилка Telegram sendPhoto (${chatId}):`, desc);
+      return explainTelegramError(desc);
     }
   }
 
@@ -126,29 +141,35 @@ export class TelegramService {
    */
   async postPhotosToChannels(
     items: { id: string; png: Buffer }[], caption?: string,
-  ): Promise<{ sent: number; total: number }> {
+  ): Promise<{ sent: number; total: number; errors?: string[] }> {
     const token = await this.getToken();
-    if (!token || !items.length) return { sent: 0, total: items.length };
+    const errors: string[] = [];
+    if (!token) return { sent: 0, total: items.length, errors: items.length ? ['Токен бота не налаштовано'] : [] };
+    if (!items.length) return { sent: 0, total: 0 };
     const markup = await this.bonusButton(token);
     let sent = 0;
     for (const it of items) {
-      if (await this.sendPhotoTo(token, it.id, it.png, caption, markup)) sent += 1;
+      const err = await this.sendPhotoTo(token, it.id, it.png, caption, markup);
+      if (err) errors.push(`${it.id}: ${err}`); else sent += 1;
     }
-    return { sent, total: items.length };
+    return { sent, total: items.length, errors };
   }
 
   /** Публікація ОДНІЄЇ картинки курсів у всі канали (однакова для всіх). */
   async postPhotoToChannels(
     channels: { id: string }[], png: Buffer, caption?: string,
-  ): Promise<{ sent: number; total: number }> {
+  ): Promise<{ sent: number; total: number; errors?: string[] }> {
     const token = await this.getToken();
-    if (!token || !channels.length) return { sent: 0, total: channels.length };
+    const errors: string[] = [];
+    if (!token) return { sent: 0, total: channels.length, errors: channels.length ? ['Токен бота не налаштовано'] : [] };
+    if (!channels.length) return { sent: 0, total: 0 };
     const markup = await this.bonusButton(token);
     let sent = 0;
     for (const ch of channels) {
-      if (await this.sendPhotoTo(token, ch.id, png, caption, markup)) sent += 1;
+      const err = await this.sendPhotoTo(token, ch.id, png, caption, markup);
+      if (err) errors.push(`${ch.id}: ${err}`); else sent += 1;
     }
-    return { sent, total: channels.length };
+    return { sent, total: channels.length, errors };
   }
 
   /** Форматований пост курсів точки для каналу. */
@@ -228,4 +249,22 @@ export class TelegramService {
         `Курс: 1 ${currency} = ${rateStr} ${payCurrency}`,
     );
   }
+}
+
+/**
+ * Відповідь Telegram → що зробити адміну. Без цього адмінка бачила лише
+ * «0 з 1» і причину доводилось шукати в логах сервера.
+ */
+export function explainTelegramError(desc: string): string {
+  const d = String(desc ?? '').toLowerCase();
+  if (d.includes('unauthorized') || d.includes('404') || d.includes('not found') && d.includes('bot'))
+    return 'Токен бота недійсний — скопіюйте його ще раз у @BotFather (/mybots → бот → API Token)';
+  if (d.includes("bots can't send messages to bots")) return 'Це ID бота, а не людини — візьміть свій Id у @userinfobot';
+  if (d.includes("can't initiate conversation") || d.includes('bot was blocked'))
+    return 'Людина ще не натиснула «Старт» у цьому боті (або заблокувала його)';
+  if (d.includes('chat not found'))
+    return 'Чат або канал не знайдено — перевірте ID; бот має бути доданий у канал адміном';
+  if (d.includes('not enough rights') || d.includes('administrator') || d.includes('not a member') || d.includes('kicked'))
+    return 'Бот не адмін каналу або без права «Публікація повідомлень»';
+  return desc;
 }

@@ -101,14 +101,15 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /** Відкидає старі апдейти на старті (щоб не повторювати команди простою). */
-  private async drainOldUpdates() {
+  /** true — старі апдейти пропущено; false — не вдалося (poll повторить, а не прочитає з нуля). */
+  private async drainOldUpdates(): Promise<boolean> {
     try {
       const { data } = await this.api('getUpdates', { offset: -1, timeout: 0 });
       const last = (data.result ?? []).at(-1);
       if (last) this.offset = last.update_id + 1;
+      return true;
     } catch {
-      // Не змогли — не страшно: poll почне з offset=0, дублі команд малоймовірні
-      // (вони теж пройдуть авторизацію й лише перезапишуть курс тим самим значенням).
+      return false;
     }
   }
 
@@ -127,8 +128,14 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
       // Новий токен (старт сервера або зміна в адмінці). Пропускаємо накопичені
       // апдейти: інакше бот повторно виконав би старі команди зміни курсу.
       // Для іншого бота offset старого не підходить — тому скидаємо.
+      // Якщо пропустити не вдалося — НЕ читаємо апдейти з нуля (там можуть бути
+      // старі команди курсу, що перезапишуть поточний): чекаємо й пробуємо знову.
       this.offset = 0;
-      await this.drainOldUpdates();
+      if (!(await this.drainOldUpdates())) {
+        this.logger.warn('Telegram-бот: не вдалося пропустити старі повідомлення — повтор за 10 с');
+        this.timer = setTimeout(() => this.poll(), 10_000);
+        return;
+      }
       this.activeToken = token;
       this.warnedNoToken = false;
       this.logger.log('Telegram-бот: приймання команд увімкнено (long-polling).');

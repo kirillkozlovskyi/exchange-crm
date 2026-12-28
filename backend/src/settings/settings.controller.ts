@@ -33,8 +33,7 @@ export class SettingsController {
   @UseGuards(RolesGuard)
   @Roles('ADMIN')
   async testTelegram() {
-    const ok = await this.telegram.send('✅ Тестове сповіщення: обмінник CRM підключено до Telegram');
-    return { ok };
+    return this.telegram.sendWithError('✅ Тестове сповіщення: обмінник CRM підключено до Telegram');
   }
 
   @Get('storno-window')

@@ -108,7 +108,8 @@ export default function RatesAdmin() {
       const ok = data.total > 0 && data.sent > 0;
       setPublishMsg({
         pointId, ok,
-        text: data.total === 0 ? 'Канали не налаштовані' : `Надіслано в ${data.sent}/${data.total}`,
+        text: data.total === 0 ? 'Канали не налаштовані'
+          : `Надіслано в ${data.sent}/${data.total}${data.errors?.length ? ` — ${data.errors.join('; ')}` : ''}`,
       });
     } catch (e: any) {
       setPublishMsg({ pointId, ok: false, text: e.response?.data?.message ?? 'Помилка' });

@@ -90,14 +90,14 @@ export class RatesService {
   }
 
   /** Публікує актуальні курси точки в усі налаштовані Telegram-канали. */
-  async publishPoint(exchangePointId: number): Promise<{ sent: number; total: number }> {
+  async publishPoint(exchangePointId: number): Promise<{ sent: number; total: number; errors?: string[] }> {
     const point = await this.prisma.exchangePoint.findUnique({ where: { id: exchangePointId } });
     if (!point) throw new NotFoundException('Точку не знайдено');
     // Лише канали цієї точки (+ канали без прив'язки — «загальні»).
     const channels = await this.settings.getChannelsForPoint(exchangePointId);
     if (!channels.length) return { sent: 0, total: 0 };
     const rates = await this.getByPoint(exchangePointId);
-    if (!rates.length) return { sent: 0, total: channels.length };
+    if (!rates.length) return { sent: 0, total: channels.length, errors: ['У точки немає активних курсів'] };
 
     // Публікуємо КАРТИНКОЮ: кожен канал отримує картку своєї теми (або глобальної).
     const globalTheme = await this.settings.getRateCardTheme();

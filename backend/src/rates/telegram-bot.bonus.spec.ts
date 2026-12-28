@@ -122,3 +122,20 @@ describe('Telegram-бот — токен, вставлений в адмінці
     jest.useRealTimers();
   });
 });
+
+describe('Telegram-бот — збій пропуску старих повідомлень', () => {
+  it('drain не вдався → бот НЕ читає апдейти з нуля (там старі команди курсу), а повторює пізніше', async () => {
+    jest.useFakeTimers();
+    const settings = { get: jest.fn().mockResolvedValue('TOKEN') };
+    const bot: any = new TelegramBotService({} as any, settings as any, {} as any);
+    const api = jest.fn().mockRejectedValue(new Error('net'));
+    bot.api = api;
+    bot.running = true;
+    await bot.poll();
+    expect(api).toHaveBeenCalledTimes(1); // лише спроба drain, без getUpdates з offset 0
+    expect(bot.activeToken).toBe('');
+    bot.running = false;
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+});

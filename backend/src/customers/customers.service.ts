@@ -4,6 +4,11 @@ import { SettingsService } from '../settings/settings.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { getCustomerBalance, linkPendingTelegram, normalizePhone } from './bonus';
 
+// Паперова картка клієнта — максимум 12 наліпок. Більше попередніх операцій
+// перенести не можна (разом із уже доданими), тож бонус за них не перевищить
+// ставка × 12: касир не може «намалювати» клієнту великий баланс і видати його.
+export const MAX_PRIOR_OPS = 12;
+
 @Injectable()
 export class CustomersService {
   constructor(private prisma: PrismaService, private settings: SettingsService, @Optional() private telegram?: TelegramService) {}
@@ -43,8 +48,10 @@ export class CustomersService {
         customer: await this.withBalance(existing),
       });
     const initialOps = Math.floor(Number(dto.initialOps ?? 0));
-    if (!Number.isFinite(initialOps) || initialOps < 0 || initialOps > 1000)
+    if (!Number.isFinite(initialOps) || initialOps < 0)
       throw new BadRequestException('Кількість попередніх операцій має бути цілим числом від 0');
+    if (initialOps > MAX_PRIOR_OPS)
+      throw new BadRequestException(`Попередніх операцій — не більше ${MAX_PRIOR_OPS} (як наліпок на картці)`);
     // Бонус за старі наліпки — знімок за поточною ставкою (лише «фіксовано за
     // операцію»: у режимі % сума старих операцій невідома).
     const cfg = await this.settings.getBonusConfig();
@@ -61,11 +68,16 @@ export class CustomersService {
    * ставкою (у режимі % — 0 ₴, сума старих операцій невідома).
    */
   async addPriorOps(id: number, count: number) {
-    await this.findOne(id);
+    const current = await this.findOne(id);
     // Дробове не округлюємо мовчки — касир міг помилитися з числом.
     const n = Number(count);
-    if (!Number.isInteger(n) || n < 1 || n > 1000)
+    if (!Number.isInteger(n) || n < 1)
       throw new BadRequestException('Вкажіть кількість операцій від 1');
+    const already = Number(current.initialOps ?? 0);
+    if (already + n > MAX_PRIOR_OPS)
+      throw new BadRequestException(
+        `Попередніх операцій разом — не більше ${MAX_PRIOR_OPS} (як наліпок на картці); уже додано ${already}, можна ще ${Math.max(0, MAX_PRIOR_OPS - already)}`,
+      );
     const payouts = await this.prisma.cashMovement.count({ where: { customerId: id, cancelled: false } });
     if (payouts > 0)
       throw new BadRequestException('Клієнт уже отримував кешбек — попередні операції можна додати лише до першої видачі');
@@ -113,8 +125,8 @@ export class CustomersService {
   }
 
   async update(id: number, dto: { name?: string; phone?: string }) {
-    await this.findOne(id);
-    const data: { name?: string | null; phone?: string } = {};
+    const current = await this.findOne(id);
+    const data: { name?: string | null; phone?: string; telegramChatId?: null } = {};
     if (dto.name !== undefined) data.name = dto.name.trim() || null;
     if (dto.phone !== undefined) {
       const phone = normalizePhone(dto.phone);
@@ -122,6 +134,10 @@ export class CustomersService {
       const other = await this.prisma.customer.findUnique({ where: { phone } });
       if (other && other.id !== id) throw new ConflictException('Цей номер уже має інший клієнт');
       data.phone = phone;
+      // Інший номер — інша людина: чат, привʼязаний через старий (можливо,
+      // помилковий) номер, відвʼязуємо, інакше вона й далі отримувала б
+      // повідомлення про обміни цього клієнта.
+      if (phone !== current.phone) data.telegramChatId = null;
     }
     const updated = await this.prisma.customer.update({ where: { id }, data });
     return this.withBalance((data.phone ? await this.linkTelegram(updated) : null) ?? updated);

@@ -102,7 +102,7 @@ export default function RateCardAdmin() {
     setPublishing(true);
     try {
       const { data } = await api.post(`/rates/publish/${pointId}`);
-      alert(`Надіслано в ${data.sent} з ${data.total} каналів`);
+      alert(`Надіслано в ${data.sent} з ${data.total} каналів${data.errors?.length ? `\n\nПричина:\n${data.errors.join('\n')}` : ''}`);
     } catch (e: any) {
       alert(e.response?.data?.message ?? 'Не вдалося опублікувати');
     } finally {
