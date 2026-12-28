@@ -8,6 +8,8 @@ import { SettingsService } from '../settings/settings.service';
 import { ProfitService } from '../profit/profit.service';
 import { valueCash } from '../common/cash-value.util';
 import { getCustomerBalance, opsLeftToPayout } from '../customers/bonus';
+import { payoutAdminMessage, payoutMessage } from '../customers/bonus-message';
+import { TelegramService } from '../telegram/telegram.service';
 
 type Direction = 'IN' | 'OUT';
 
@@ -18,6 +20,7 @@ export class CashMovementsService {
     private cashBank: CashBankService,
     private settings: SettingsService,
     private profit: ProfitService,
+    private telegram?: TelegramService,
   ) {}
 
   // Окрема нумерація для підкріплень (REP-) та інкасацій (INC-).
@@ -120,7 +123,7 @@ export class CashMovementsService {
     // Рух банку (контрагент BANK), рух готівки каси і супутня витрата — ОДНА
     // транзакція: якщо щось впаде (напр., гонка нумерації), усе відкотиться
     // разом, і каса/фінанси не розʼїдуться.
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       if (customerId) {
         // Блокуємо рядок клієнта: дві одночасні видачі не мають обидві пройти
         // перевірку балансу й видати більше, ніж нараховано.
@@ -210,6 +213,27 @@ export class CashMovementsService {
         include: { createdBy: { select: { name: true } } },
       });
     });
+    // Видача кешбеку → клієнту в Telegram (fire-and-forget: збій бота не
+    // скасовує вже проведену видачу).
+    if (customerId) void this.notifyPayout(customerId, Number(created.amount), created.createdAt, (created as any).createdBy?.name ?? null).catch(() => {});
+    return created;
+  }
+
+  // Клієнту — якщо сповіщення ввімкнені й чат привʼязаний; адміну (чат
+  // власника з налаштувань Telegram) — про кожну видачу, як контроль каси.
+  private async notifyPayout(customerId: number, amount: number, at: Date, cashier: string | null) {
+    if (!this.telegram) return;
+    const c = await this.prisma.customer.findUnique({ where: { id: customerId }, select: { name: true, phone: true, telegramChatId: true } });
+    if (!c) return;
+    const [bal, bonusCfg, cfg] = await Promise.all([
+      getCustomerBalance(this.prisma, customerId), this.settings.getBonusConfig(), this.settings.getBonusNotifyConfig(),
+    ]);
+    await Promise.all([
+      this.telegram.send(payoutAdminMessage(c, amount, bal.balance, cashier, new Date(at))),
+      cfg.enabled && c.telegramChatId
+        ? this.telegram.sendToChat(c.telegramChatId, payoutMessage(cfg, c.name, amount, bal, bonusCfg.minOps, new Date(at)))
+        : null,
+    ]);
   }
 
   /**

@@ -14,7 +14,7 @@ export interface BonusNotifyConfig {
 
 export interface BonusConfig {
   enabled: boolean;
-  mode: 'FIXED' | 'PERCENT';
+  // ₴ за кожні 100 одиниць валюти операції (з округленням: 250 → 3 сотні).
   value: number;
   // Скільки операцій (наліпок) треба зібрати від останньої видачі, щоб
   // забрати кешбек; 0 — без порогу.
@@ -258,11 +258,11 @@ export class SettingsService {
     await this.set('large_op_uah', String(Number(amount) || 0));
   }
 
-  // Бонусна програма клієнтів: FIXED — фіксовані ₴ за операцію, PERCENT — %
-  // від ₴-обороту операції. Нарахування — знімок у Operation.bonusAmount.
+  // Бонусна програма клієнтів: ₴ за кожні 100 одиниць валюти операції
+  // (з 2026-12-28 замість «₴ за операцію» / «%»). Знімок у Operation.bonusAmount.
   async getBonusConfig(): Promise<BonusConfig> {
     const v = await this.get('bonus_config');
-    const def: BonusConfig = { enabled: false, mode: 'FIXED', value: 0, minOps: 0 };
+    const def: BonusConfig = { enabled: false, value: 0, minOps: 0 };
     if (!v) return def;
     try {
       const p = JSON.parse(v);
@@ -270,7 +270,6 @@ export class SettingsService {
       const minOps = Math.floor(Number(p.minOps));
       return {
         enabled: p.enabled === true,
-        mode: p.mode === 'PERCENT' ? 'PERCENT' : 'FIXED',
         value: Number.isFinite(value) && value > 0 ? value : 0,
         minOps: Number.isFinite(minOps) && minOps > 0 ? minOps : 0,
       };
@@ -287,13 +286,8 @@ export class SettingsService {
     const minOps = cfg.minOps !== undefined ? Math.floor(Number(cfg.minOps)) : prev.minOps;
     if (!Number.isFinite(minOps) || minOps < 0)
       throw new BadRequestException('Кількість операцій для видачі має бути цілим числом ≥ 0');
-    // Режим % тимчасово вимкнено (рішення власника 2026-12-28): не вирішено,
-    // як перераховувати бонус при редагуванні суми. Код режиму лишається.
-    if (cfg.mode === 'PERCENT' && prev.mode !== 'PERCENT')
-      throw new BadRequestException('Режим «% від суми» тимчасово недоступний — використовуйте фіксовану суму за операцію');
     const next: BonusConfig = {
       enabled: cfg.enabled !== undefined ? cfg.enabled === true : prev.enabled,
-      mode: cfg.mode ? (cfg.mode === 'PERCENT' ? 'PERCENT' : 'FIXED') : prev.mode,
       value,
       minOps,
     };

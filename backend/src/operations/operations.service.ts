@@ -10,7 +10,7 @@ import { shiftCashBalance, confirmedTransfersNetForDesk } from '../common/shift-
 import { TelegramService } from '../telegram/telegram.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ProfitService } from '../profit/profit.service';
-import { computeBonus, findOrCreateCustomerByPhone, getCustomerBalance } from '../customers/bonus';
+import { bonusUnits, computeBonus, findOrCreateCustomerByPhone, getCustomerBalance } from '../customers/bonus';
 import { operationMessage } from '../customers/bonus-message';
 
 @Injectable()
@@ -182,7 +182,7 @@ export class OperationsService {
     } else if (dto.customerPhone?.trim()) {
       customerId = (await findOrCreateCustomerByPhone(this.prisma, dto.customerPhone)).id;
     }
-    const bonusAmount = customerId ? computeBonus(await this.settings.getBonusConfig(), totalUah) : 0;
+    const bonusAmount = customerId ? computeBonus(await this.settings.getBonusConfig(), dto.amount) : 0;
 
     const number = await this.generateNumber(shift.cashDesk.exchangePoint.code);
 
@@ -334,19 +334,31 @@ export class OperationsService {
     // Валідуємо ДО логування, щоб не лишати сирітський OperationEdit при помилці
     this.assertValidAmounts(dto.amount, dto.rate, totalUah);
 
-    // Бонус у режимі % залежить від суми — після виправлення суми перераховуємо.
-    // Фіксований бонус за операцію від суми не залежить і лишається як був.
+    // Бонус залежить від «сотень» суми — після виправлення суми перераховуємо
+    // за ставкою НА МОМЕНТ операції (знімок: бонус ÷ старі сотні), а не за
+    // поточною. Якщо бонусу не було (сума < 50 або програма була вимкнена) —
+    // за поточним правилом, як при створенні.
     let bonusAmount: number | undefined;
-    if (op.customerId && Number(op.bonusAmount) > 0) {
-      const cfg = await this.settings.getBonusConfig();
-      // enabled: true — виправлення суми не має обнуляти вже нарахований бонус,
-      // навіть якщо програму відтоді вимкнули.
-      if (cfg.mode === 'PERCENT') bonusAmount = computeBonus({ ...cfg, enabled: true }, totalUah);
+    if (op.customerId && Number(dto.amount) !== Number(op.amount)) {
+      const oldBonus = Number(op.bonusAmount);
+      const oldUnits = bonusUnits(Number(op.amount));
+      const perUnit = oldBonus > 0 && oldUnits > 0
+        ? oldBonus / oldUnits
+        : computeBonus(await this.settings.getBonusConfig(), 100);
+      bonusAmount = Math.round(bonusUnits(dto.amount) * perUnit * 100) / 100;
+      // Зменшення бонусу, який клієнт уже отримав готівкою, загнало б баланс у мінус.
+      if (bonusAmount < oldBonus) {
+        const { balance } = await getCustomerBalance(this.prisma, op.customerId);
+        if (balance + 0.004 < oldBonus - bonusAmount)
+          throw new BadRequestException(
+            `Бонус цієї операції зменшився б на ${(oldBonus - bonusAmount).toFixed(2)} ₴, а клієнт його вже отримав готівкою — спершу сторнуйте видачу кешбеку`,
+          );
+      }
     }
 
     // Клієнт уже проведеної операції — перевіряємо ДО запису в журнал, щоб
     // помилка не лишала сирітський OperationEdit.
-    const cust = await this.resolveCustomerChange(op, dto.customerId, totalUah, bonusAmount);
+    const cust = await this.resolveCustomerChange(op, dto.customerId, Number(dto.amount), bonusAmount);
     const customerId = cust?.customerId;
     if (cust) bonusAmount = cust.bonusAmount;
     const customerNote = cust?.note ?? '';
@@ -387,7 +399,7 @@ export class OperationsService {
   private async resolveCustomerChange(
     op: { customerId: number | null; bonusAmount: unknown },
     next: number | null | undefined,
-    totalUah: number,
+    amount: number,
     currentBonus?: number,
   ): Promise<{ customerId: number | null; bonusAmount: number; note: string } | null> {
     const nextId = next === undefined ? undefined : next ? Number(next) : null;
@@ -397,19 +409,22 @@ export class OperationsService {
       nextId ? this.prisma.customer.findUnique({ where: { id: nextId } }) : null,
     ]);
     if (nextId && !nextC) throw new BadRequestException('Клієнта не знайдено');
-    const prevBonus = currentBonus ?? Number(op.bonusAmount);
-    if (op.customerId && prevBonus > 0) {
+    // Попередній клієнт втрачає весь бонус операції (як він був нарахований);
+    // новому переходить поточний (після можливого перерахунку за сумою).
+    const paidBonus = Number(op.bonusAmount);
+    const prevBonus = currentBonus ?? paidBonus;
+    if (op.customerId && paidBonus > 0) {
       const { balance } = await getCustomerBalance(this.prisma, op.customerId);
-      if (balance + 0.004 < prevBonus)
+      if (balance + 0.004 < paidBonus)
         throw new BadRequestException(
-          `Бонус цієї операції (${prevBonus.toFixed(2)} ₴) клієнт уже отримав готівкою — змінити клієнта не можна`,
+          `Бонус цієї операції (${paidBonus.toFixed(2)} ₴) клієнт уже отримав готівкою — змінити клієнта не можна`,
         );
     }
     const bonusAmount = !nextId
       ? 0
       : op.customerId && prevBonus > 0
         ? prevBonus
-        : computeBonus(await this.settings.getBonusConfig(), totalUah);
+        : computeBonus(await this.settings.getBonusConfig(), amount);
     const label = (c: { name: string | null; phone: string } | null) => (c ? c.name || c.phone : '—');
     return { customerId: nextId, bonusAmount, note: `Клієнт: ${label(prev)} → ${label(nextC)}` };
   }
@@ -425,7 +440,7 @@ export class OperationsService {
     if (op.cancelled) throw new BadRequestException('Операцію скасовано (сторно) — редагування неможливе');
     if (user.role !== 'ADMIN' && op.shift.openedById !== user.sub)
       throw new ForbiddenException('Змінити клієнта можна лише в операції своєї зміни');
-    const cust = await this.resolveCustomerChange(op, customerId, Number(op.totalUah));
+    const cust = await this.resolveCustomerChange(op, customerId, Number(op.amount));
     if (!cust) return op;
     await this.prisma.operationEdit.create({
       data: {

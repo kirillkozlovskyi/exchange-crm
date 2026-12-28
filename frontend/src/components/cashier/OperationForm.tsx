@@ -426,12 +426,11 @@ export default function OperationForm({
     ? { fromAmt: qtyNum, fromCur: clientCur, toAmt: rcvAmtNum, toCur: rcvCur }
     : { fromAmt: qtyNum, fromCur: qtyCur, toAmt: rcvAmtNum, toCur: rcvCur };
 
-  // Орієнтовний бонус для підтвердження (точну суму рахує сервер від totalUah):
-  // FIXED — відома завжди; PERCENT — лише коли одна зі сторін у гривні.
-  const uahSide = summary.fromCur === 'UAH' ? summary.fromAmt : summary.toCur === 'UAH' ? summary.toAmt : 0;
+  // Бонус для підтвердження — та сама формула, що на сервері (bonusUnits):
+  // ставка × «сотні» суми у валюті операції (крос — отримана валюта), 250 → 3.
+  const opAmount = isCross ? rcvAmtNum : qtyNum;
   const bonusEstimate = !customer || !bonusCfg?.enabled ? 0
-    : bonusCfg.mode === 'FIXED' ? bonusCfg.value
-    : Math.round(uahSide * bonusCfg.value) / 100;
+    : Math.round(Math.round(Math.abs(opAmount || 0) / 100) * bonusCfg.value * 100) / 100;
 
   const handleSubmit = async () => {
     if (!qtyNum || !rcvAmtNum || !rcvCur || !!balanceWarning) return;

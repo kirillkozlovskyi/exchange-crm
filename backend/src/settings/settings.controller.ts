@@ -105,7 +105,7 @@ export class SettingsController {
   @Put('bonus')
   @UseGuards(RolesGuard)
   @Roles('ADMIN')
-  setBonus(@Body() body: { enabled?: boolean; mode?: 'FIXED' | 'PERCENT'; value?: number; minOps?: number }) {
+  setBonus(@Body() body: { enabled?: boolean; value?: number; minOps?: number }) {
     return this.settingsService.setBonusConfig(body);
   }
 

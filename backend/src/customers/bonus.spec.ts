@@ -23,16 +23,23 @@ describe('normalizePhone — один клієнт незалежно від ф�
 });
 
 describe('computeBonus — правило адміна', () => {
-  it('FIXED: однакова сума за будь-яку операцію', () => {
-    const cfg = { enabled: true, mode: 'FIXED' as const, value: 1, minOps: 0 };
-    expect(computeBonus(cfg, 100)).toBe(1);
-    expect(computeBonus(cfg, 100_000)).toBe(1);
+  // Рішення власника 2026-12-28: ставка ₴ за кожні 100 одиниць валюти операції,
+  // «сотні» округлюються до найближчої — половина сотні вже дає бонус.
+  const cfg = { enabled: true, value: 1, minOps: 0 };
+  it('за кожні 100 одиниць: 250 → 3, 249 → 2 (округлення до найближчої сотні)', () => {
+    expect(computeBonus(cfg, 250)).toBe(3);
+    expect(computeBonus(cfg, 249)).toBe(2);
+    expect(computeBonus(cfg, 1000)).toBe(10);
   });
-  it('PERCENT: % від ₴-обороту, округлено до копійки', () => {
-    expect(computeBonus({ enabled: true, mode: 'PERCENT', value: 0.1, minOps: 0 }, 41_537)).toBe(41.54);
+  it('50 — вже 1 бонус, 49 — ще нічого', () => {
+    expect(computeBonus(cfg, 50)).toBe(1);
+    expect(computeBonus(cfg, 49.99)).toBe(0);
+  });
+  it('ставка множиться на сотні: 2,50 ₴ × 3 = 7,50 ₴', () => {
+    expect(computeBonus({ ...cfg, value: 2.5 }, 300)).toBe(7.5);
   });
   it('вимкнена програма нічого не нараховує, навіть із заданим значенням', () => {
-    expect(computeBonus({ enabled: false, mode: 'FIXED', value: 5, minOps: 0 }, 1000)).toBe(0);
+    expect(computeBonus({ enabled: false, value: 5, minOps: 0 }, 1000)).toBe(0);
   });
 });
 
@@ -85,22 +92,22 @@ const SELL_100 = { shiftId: 1, currency: 'USD', amount: 100, rate: 41.5, mode: '
 describe('OperationsService — нарахування бонусу', () => {
   it('FIXED 1 ₴: операція з клієнтом отримує 1 ₴ і привʼязку до клієнта', async () => {
     const prisma = opPrisma();
-    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, mode: 'FIXED', value: 1 }) as any, profitStub as any);
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, value: 1 }) as any, profitStub as any);
     const res: any = await s.create({ ...SELL_100, customerId: 9 }, 7);
     expect(res.customerId).toBe(9);
     expect(res.bonusAmount).toBe(1);
   });
 
-  it('PERCENT 0.1%: бонус від ₴-суми операції (4 150 ₴ → 4.15 ₴)', async () => {
+  it('сотні рахуються у валюті операції, не в гривні: 250 USD при 1 ₴ → 3 ₴', async () => {
     const prisma = opPrisma();
-    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, mode: 'PERCENT', value: 0.1 }) as any, profitStub as any);
-    const res: any = await s.create({ ...SELL_100, customerId: 9 }, 7);
-    expect(res.bonusAmount).toBe(4.15);
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, value: 1 }) as any, profitStub as any);
+    const res: any = await s.create({ ...SELL_100, amount: 250, customerId: 9 }, 7);
+    expect(res.bonusAmount).toBe(3);
   });
 
   it('без клієнта бонус не нараховується (нікому його потім видати)', async () => {
     const prisma = opPrisma();
-    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, mode: 'FIXED', value: 1 }) as any, profitStub as any);
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, value: 1 }) as any, profitStub as any);
     const res: any = await s.create(SELL_100, 7);
     expect(res.customerId).toBeNull();
     expect(res.bonusAmount).toBe(0);
@@ -108,7 +115,7 @@ describe('OperationsService — нарахування бонусу', () => {
 
   it('вимкнена програма: клієнт привʼязується, але бонус 0', async () => {
     const prisma = opPrisma();
-    const s = new OperationsService(prisma as any, settingsWith({ enabled: false, mode: 'FIXED', value: 1 }) as any, profitStub as any);
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: false, value: 1 }) as any, profitStub as any);
     const res: any = await s.create({ ...SELL_100, customerId: 9 }, 7);
     expect(res.customerId).toBe(9);
     expect(res.bonusAmount).toBe(0);
@@ -116,7 +123,7 @@ describe('OperationsService — нарахування бонусу', () => {
 
   it('офлайн-черга: лише телефон → клієнта знайдено/створено за нормалізованим номером', async () => {
     const prisma = opPrisma();
-    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, mode: 'FIXED', value: 1 }) as any, profitStub as any);
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, value: 1 }) as any, profitStub as any);
     const res: any = await s.create({ ...SELL_100, customerPhone: '050 111 22 33' }, 7);
     expect(prisma.customer.upsert.mock.calls[0][0].where).toEqual({ phone: '380501112233' });
     expect(res.customerId).toBe(10);
@@ -125,7 +132,7 @@ describe('OperationsService — нарахування бонусу', () => {
   it('неіснуючий клієнт — помилка, а не «тихо без бонусу»', async () => {
     const prisma = opPrisma();
     prisma.customer.findUnique.mockResolvedValue(null);
-    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, mode: 'FIXED', value: 1 }) as any, profitStub as any);
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, value: 1 }) as any, profitStub as any);
     await expect(s.create({ ...SELL_100, customerId: 999 }, 7)).rejects.toThrow(BadRequestException);
     expect(prisma.operation.create).not.toHaveBeenCalled();
   });
@@ -138,21 +145,39 @@ describe('OperationsService — нарахування бонусу', () => {
     });
   }
 
-  it('PERCENT: виправлення суми перераховує бонус (навіть якщо програму вже вимкнули)', async () => {
+  it('виправлення суми перераховує бонус за ставкою НА МОМЕНТ операції, а не поточною', async () => {
     const prisma = opPrisma();
-    editable(prisma, 4.15);
-    const s = new OperationsService(prisma as any, settingsWith({ enabled: false, mode: 'PERCENT', value: 0.1 }) as any, profitStub as any);
-    const res: any = await s.update(1, { amount: 200, rate: 41.5 }, 1);
-    expect(res.bonusAmount).toBe(8.3); // 8 300 ₴ × 0.1%
+    editable(prisma, 1); // 100 USD при ставці 1 ₴ за сотню
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, value: 5 }) as any, profitStub as any);
+    const res: any = await s.update(1, { amount: 250, rate: 41.5 }, 1);
+    expect(res.bonusAmount).toBe(3); // 3 сотні × 1 ₴, не × 5 ₴
   });
 
-  it('FIXED: виправлення суми не змінює бонус (він за операцію, не за суму)', async () => {
+  it('суму не змінювали (лише курс) — бонус лишається як був', async () => {
     const prisma = opPrisma();
     editable(prisma, 1);
-    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, mode: 'FIXED', value: 5 }) as any, profitStub as any);
-    const res: any = await s.update(1, { amount: 200, rate: 41.5 }, 1);
-    // Знімок: нове правило (5 ₴) не переписує нараховані раніше 1 ₴.
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, value: 5 }) as any, profitStub as any);
+    const res: any = await s.update(1, { amount: 100, rate: 42 }, 1);
     expect(res.bonusAmount).toBeUndefined();
+  });
+
+  it('зменшення суми, коли бонус уже видано готівкою → помилка (баланс не йде в мінус)', async () => {
+    const prisma: any = opPrisma();
+    prisma.operation.findUnique.mockResolvedValue({
+      id: 1, shiftId: 1, type: 'SELL', currency: 'USD', amount: 300, rate: 41.5, payCurrency: null, payAmount: null,
+      cancelled: false, customerId: 9, bonusAmount: 3,
+      shift: { status: 'OPEN', cashDesk: { exchangePointId: 1, exchangePoint: { code: 'T1' } } },
+    });
+    prisma.customer.findUnique.mockResolvedValue({ id: 9, initialOps: 0, initialBonus: 0 });
+    prisma.operation.aggregate = jest.fn().mockResolvedValue({ _sum: { bonusAmount: 3 } });
+    prisma.operation.count = jest.fn().mockResolvedValue(0);
+    prisma.cashMovement = {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 3 } }),
+      findFirst: jest.fn().mockResolvedValue({ createdAt: new Date() }),
+    };
+    const s = new OperationsService(prisma as any, settingsWith({ enabled: true, value: 1 }) as any, profitStub as any);
+    await expect(s.update(1, { amount: 100, rate: 41.5 }, 1)).rejects.toThrow(/вже отримав готівкою/);
+    expect(prisma.operationEdit.create).not.toHaveBeenCalled();
   });
 });
 
@@ -176,7 +201,7 @@ describe('OperationsService.update — клієнт заднім числом', 
     };
     return prisma;
   }
-  const FIXED_1 = { enabled: true, mode: 'FIXED', value: 1 };
+  const FIXED_1 = { enabled: true, value: 1 };
   const edit = { amount: 100, rate: 41.5 };
 
   it('забули вибрати клієнта → додаємо, бонус нараховується за поточним правилом, зміна в журналі', async () => {
@@ -189,7 +214,7 @@ describe('OperationsService.update — клієнт заднім числом', 
 
   it('не той клієнт → бонус переходить до нового в тій самій сумі (знімок, не нове правило)', async () => {
     const prisma = setup({ customerId: 9, bonusAmount: 1 }, { accrued: 1, paidOut: 0 });
-    const s = new OperationsService(prisma, settingsWith({ enabled: true, mode: 'FIXED', value: 5 }) as any, profitStub as any);
+    const s = new OperationsService(prisma, settingsWith({ enabled: true, value: 5 }) as any, profitStub as any);
     const res: any = await s.update(1, { ...edit, customerId: 11 }, 1);
     expect(res).toMatchObject({ customerId: 11, bonusAmount: 1 });
   });
@@ -225,7 +250,7 @@ describe('OperationsService.setCustomer — касир виправляє лиш
     });
     return prisma;
   }
-  const FIXED_1 = { enabled: true, mode: 'FIXED', value: 1 };
+  const FIXED_1 = { enabled: true, value: 1 };
   const cashier = { sub: 7, role: 'CASHIER' };
 
   it('своя відкрита зміна: клієнт додається, бонус нараховано; сума й курс у журналі ті самі', async () => {
@@ -295,7 +320,7 @@ function cmPrisma(balance: { accrued: number; paidOut: number; opsSince?: number
 }
 const cmSettingsWith = (minOps: number) => ({
   getCashBankEnabled: jest.fn().mockResolvedValue(false),
-  getBonusConfig: jest.fn().mockResolvedValue({ enabled: true, mode: 'FIXED', value: 1, minOps }),
+  getBonusConfig: jest.fn().mockResolvedValue({ enabled: true, value: 1, minOps }),
 });
 const cmSettings = cmSettingsWith(0);
 const payout = (amount: number, extra: any = {}) => ({
@@ -338,7 +363,7 @@ describe('CashMovementsService — видача бонусу', () => {
 
 describe('Поріг «видача після X операцій» (наліпки на картці)', () => {
   it('opsLeftToPayout: 7 з 10 → ще 3; 10 з 10 → 0; без порогу → 0', () => {
-    const cfg = (minOps: number) => ({ enabled: true, mode: 'FIXED' as const, value: 1, minOps });
+    const cfg = (minOps: number) => ({ enabled: true as const, value: 1, minOps });
     expect(opsLeftToPayout(cfg(10), 7)).toBe(3);
     expect(opsLeftToPayout(cfg(10), 10)).toBe(0);
     expect(opsLeftToPayout(cfg(0), 0)).toBe(0);
@@ -362,7 +387,7 @@ describe('Поріг «видача після X операцій» (наліп�
     };
     const r = await getCustomerBalance(db, 5);
     expect(r.opsSincePayout).toBe(2);
-    expect(db.operation.count.mock.calls[0][0].where).toEqual({ customerId: 5, cancelled: false, createdAt: { gt: paidAt } });
+    expect(db.operation.count.mock.calls[0][0].where).toEqual({ customerId: 5, cancelled: false, bonusAmount: { gt: 0 }, createdAt: { gt: paidAt } }); // обмін < 50 (0 ₴) — не наліпка
   });
 
   it('видача до порогу → відмова, без руху каси й витрати', async () => {
@@ -389,7 +414,7 @@ describe('CustomersService', () => {
     cashMovement: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }), findFirst: jest.fn().mockResolvedValue(null) },
     telegramContact: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({}), delete: jest.fn().mockResolvedValue({}) },
   };
-  const svcSettings = (cfg: any = { enabled: true, mode: 'FIXED', value: 1, minOps: 0 }) =>
+  const svcSettings = (cfg: any = { enabled: true, value: 1, minOps: 0 }) =>
     ({ getBonusConfig: jest.fn().mockResolvedValue(cfg), getBonusNotifyConfig: jest.fn().mockResolvedValue({ showName: true }) }) as any;
 
   function priorPrisma(payouts: number) {
@@ -443,19 +468,11 @@ describe('CustomersService', () => {
     expect(prisma.customer.update).not.toHaveBeenCalled();
   });
 
-  it('паперова картка — 12 наліпок: більше 12 попередніх операцій разом не можна (бонус ≤ ставка × 12)', async () => {
+  it('без верхньої межі (рішення власника 2026-12-28): касир переносить скільки є', async () => {
     const prisma = priorPrisma(0);
     prisma.customer.findUnique.mockResolvedValue({ id: 5, phone: '380671234567', name: 'Іван', initialOps: 10, initialBonus: 10 });
-    await expect(new CustomersService(prisma as any, svcSettings()).addPriorOps(5, 3)).rejects.toThrow(/не більше 12.*уже додано 10, можна ще 2/);
-    expect(prisma.customer.update).not.toHaveBeenCalled();
-    await new CustomersService(prisma as any, svcSettings()).addPriorOps(5, 2);
+    await new CustomersService(prisma as any, svcSettings()).addPriorOps(5, 30);
     expect(prisma.customer.update).toHaveBeenCalled();
-  });
-
-  it('при додаванні клієнта — теж не більше 12 попередніх операцій', async () => {
-    const prisma: any = { ...balanceStubs, customer: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn() } };
-    await expect(new CustomersService(prisma, svcSettings()).create({ phone: '0671112299', initialOps: 1000 })).rejects.toThrow(/не більше 12/);
-    expect(prisma.customer.create).not.toHaveBeenCalled();
   });
 
   it('0 або дробове число операцій — помилка', async () => {
@@ -532,7 +549,7 @@ describe('CustomersService', () => {
       },
       telegramContact: { ...balanceStubs.telegramContact, findFirst: jest.fn().mockResolvedValue({ chatId: '555', phone: '380671234567' }) },
     };
-    const settings = { getBonusConfig: jest.fn().mockResolvedValue({ enabled: true, mode: 'FIXED', value: 1, minOps: 0 }),
+    const settings = { getBonusConfig: jest.fn().mockResolvedValue({ enabled: true, value: 1, minOps: 0 }),
       getBonusNotifyConfig: jest.fn().mockResolvedValue({ showName: false }) };
     await new CustomersService(prisma, settings as any, telegram as any).create({ name: 'Іван', phone: '0671234567' });
     expect(telegram.sendToChat.mock.calls[0][1]).not.toContain('Іван');
@@ -561,16 +578,6 @@ describe('CustomersService', () => {
     };
     await new CustomersService(prisma as any, svcSettings()).create({ name: 'Оля', phone: '0671112233', initialOps: 7 }).catch(() => {});
     expect(prisma.customer.create.mock.calls[0][0].data).toMatchObject({ initialOps: 7, initialBonus: 7 });
-  });
-
-  it('паперова картка в режимі %: наліпки зараховуються, а гроші — ні (сума старих операцій невідома)', async () => {
-    const prisma = {
-      ...balanceStubs,
-      customer: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn(({ data }: any) => Promise.resolve({ id: 4, ...data })) },
-    };
-    await new CustomersService(prisma as any, svcSettings({ enabled: true, mode: 'PERCENT', value: 0.1, minOps: 10 }))
-      .create({ phone: '0671112244', initialOps: 7 }).catch(() => {});
-    expect(prisma.customer.create.mock.calls[0][0].data).toMatchObject({ initialOps: 7, initialBonus: 0 });
   });
 });
 
@@ -640,12 +647,3 @@ describe('Зміна телефону клієнта і Telegram', () => {
   });
 });
 
-describe('Режим «% від суми» тимчасово вимкнено', () => {
-  it('увімкнути % не можна — сервер відмовляє', async () => {
-    const { SettingsService } = require('../settings/settings.service');
-    const prisma: any = { setting: { findUnique: jest.fn().mockResolvedValue({ value: JSON.stringify({ enabled: true, mode: 'FIXED', value: 1 }) }), upsert: jest.fn() } };
-    const s = new SettingsService(prisma);
-    await expect(s.setBonusConfig({ mode: 'PERCENT', value: 1 })).rejects.toThrow(/тимчасово недоступний/);
-    expect(prisma.setting.upsert).not.toHaveBeenCalled();
-  });
-});

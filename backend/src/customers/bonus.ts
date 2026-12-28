@@ -17,11 +17,19 @@ export function normalizePhone(raw: string | null | undefined): string | null {
   return null;
 }
 
-/** Бонус ₴ за операцію за поточним правилом адміна (0, якщо програма вимкнена). */
-export function computeBonus(cfg: BonusConfig, totalUah: number): number {
+/**
+ * Скільки «сотень» у сумі операції — у ЇЇ валюті (100 USD, 100 EUR, 100 PLN —
+ * однаково). Округлення до найближчої (рішення власника 2026-12-28):
+ * 249 → 2, 250 → 3, 50 → 1, 49 → 0.
+ */
+export function bonusUnits(amount: number): number {
+  return Math.round(Math.abs(Number(amount) || 0) / 100);
+}
+
+/** Бонус ₴ = ставка адміна × «сотні» суми операції (0, якщо програма вимкнена). */
+export function computeBonus(cfg: BonusConfig, amount: number): number {
   if (!cfg.enabled || !(cfg.value > 0)) return 0;
-  const raw = cfg.mode === 'PERCENT' ? (Math.abs(totalUah) * cfg.value) / 100 : cfg.value;
-  return Math.round(raw * 100) / 100;
+  return Math.round(bonusUnits(amount) * cfg.value * 100) / 100;
 }
 
 /**
@@ -46,8 +54,10 @@ export async function getCustomerBalance(db: any, customerId: number) {
       select: { createdAt: true },
     }),
   ]);
+  // Наліпка = операція, за яку нараховано бонус: дрібний обмін (< 50) з 0 ₴
+  // до видачі не наближає.
   const opsSince = await db.operation.count({
-    where: { customerId, cancelled: false, ...(lastPayout ? { createdAt: { gt: lastPayout.createdAt } } : {}) },
+    where: { customerId, cancelled: false, bonusAmount: { gt: 0 }, ...(lastPayout ? { createdAt: { gt: lastPayout.createdAt } } : {}) },
   });
   const accrued = Number(acc._sum.bonusAmount ?? 0) + Number(customer?.initialBonus ?? 0);
   const paidOut = Number(paid._sum.amount ?? 0);

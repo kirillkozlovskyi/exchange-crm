@@ -73,6 +73,36 @@ export function operationMessage(
   return lines.join('\n');
 }
 
+/** Повідомлення після видачі кешбеку в касі: скільки знято й скільки лишилось. */
+export function payoutMessage(
+  cfg: BonusNotifyConfig, name: string | null, amount: number, bal: BalanceForMessage, minOps: number, at: Date,
+): string {
+  const who = cfg.showName && name?.trim() ? `, ${esc(name.trim())}` : '';
+  const lines = [
+    `<b>Бонуси видано${who}!</b>`,
+    `💸 Знято бонусів: <b>${money(amount)} грн</b>`,
+    `💰 Залишок бонусів: ${money(bal.balance)} грн`,
+  ];
+  const t = thresholdLine(bal, minOps);
+  if (t) lines.push(t);
+  if (cfg.showTime) lines.push(`🕐 ${kyivTime(at)}`);
+  return lines.join('\n');
+}
+
+/** Те саме для адміна (чат власника): кому, скільки, хто видав, залишок. */
+export function payoutAdminMessage(
+  customer: { name: string | null; phone: string }, amount: number, balance: number, cashier: string | null, at: Date,
+): string {
+  const who = customer.name?.trim() ? `${esc(customer.name.trim())} (+${customer.phone})` : `+${customer.phone}`;
+  return [
+    `💸 <b>Видано кешбек: ${money(amount)} грн</b>`,
+    `👤 Клієнт: ${who}`,
+    `💰 Залишок бонусів: ${money(balance)} грн`,
+    cashier ? `🧑‍💼 Касир: ${esc(cashier)}` : null,
+    `🕐 ${kyivTime(at)}`,
+  ].filter(Boolean).join('\n');
+}
+
 /** Відповідь на «Мій баланс». */
 export function balanceMessage(name: string | null, bal: BalanceForMessage, minOps: number): string {
   const lines = [name?.trim() ? `👤 ${esc(name.trim())}` : null, `💰 Ваш бонусний баланс: <b>${money(bal.balance)} грн</b>`, thresholdLine(bal, minOps)];

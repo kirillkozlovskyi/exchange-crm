@@ -20,7 +20,7 @@ import { usdtProfit, usdtProfitUsd } from '../lib/usdt';
 import { offlineQueue, isNetworkError, type QueuedOp } from '../lib/offline-queue';
 import UsdtModal from '../components/cashier/UsdtModal';
 import CurrencySelect from '../components/CurrencySelect';
-import CustomerPicker, { type Customer, type BonusConfig, useBonusConfig, stickerProgress } from '../components/cashier/CustomerPicker';
+import CustomerPicker, { type Customer, type BonusConfig, useBonusConfig, stickerProgress, refreshCustomerEverywhere } from '../components/cashier/CustomerPicker';
 
 type Tab = 'operations' | 'transfers';
 
@@ -1332,6 +1332,7 @@ function CashMovementModal({
         incomeCategory: isIncome ? incomeCategory.trim() : undefined,
         customerId: bonusPayout ? customer!.id : undefined,
       });
+      if (bonusPayout) void refreshCustomerEverywhere(customer!.id);
       onSaved();
       onClose();
     } catch (e: any) {

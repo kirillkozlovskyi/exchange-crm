@@ -17,7 +17,7 @@ function setup(customer: any = { id: 9, name: 'Іван', phone: '380671234567' 
     telegramContact: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({}), delete: jest.fn().mockResolvedValue({}) },
   };
   const settings = {
-    getBonusConfig: jest.fn().mockResolvedValue({ enabled: true, mode: 'FIXED', value: 1, minOps: 10 }),
+    getBonusConfig: jest.fn().mockResolvedValue({ enabled: true, value: 1, minOps: 10 }),
     getBotAdmins: jest.fn().mockResolvedValue(admins),
     getBonusNotifyConfig: jest.fn().mockResolvedValue({ showName: true }),
   };

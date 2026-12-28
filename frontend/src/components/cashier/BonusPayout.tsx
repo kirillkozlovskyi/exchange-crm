@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../../api/axios';
 import { fmtMoney } from '../../lib/format';
-import { type Customer, useBonusConfig, stickerProgress } from './CustomerPicker';
+import { type Customer, useBonusConfig, stickerProgress, refreshCustomerEverywhere } from './CustomerPicker';
 
 /**
  * Видача кешбеку клієнту — інкасація «Кешбек» (гривня, не більше балансу;
@@ -42,9 +42,9 @@ export default function BonusPayoutBox({
         source: 'Кешбек', counterparty: 'EXTERNAL', expenseCategory: 'Кешбек',
         customerId: customer.id, note,
       });
-      const { data } = await api.get(`/customers/${customer.id}`);
+      const data = await refreshCustomerEverywhere(customer.id);
       setMsg(`✓ Видано ${fmtMoney(num)} ₴`);
-      onPaid(data);
+      if (data) onPaid(data);
     } catch (e: any) {
       setError(e.response?.data?.message || 'Не вдалося видати кешбек');
     } finally {

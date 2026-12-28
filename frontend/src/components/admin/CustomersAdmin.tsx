@@ -3,18 +3,19 @@ import api from '../../api/axios';
 import { fmtMoney } from '../../lib/format';
 import { fmtPhone, resetBonusConfigCache, CustomerEditForm } from '../cashier/CustomerPicker';
 
-interface BonusConfig { enabled: boolean; mode: 'FIXED' | 'PERCENT'; value: number; minOps: number }
+// value — ₴ за кожні 100 одиниць валюти операції.
+interface BonusConfig { enabled: boolean; value: number; minOps: number }
 interface Row {
   id: number; phone: string; name: string | null; createdAt: string;
   accrued: number; paidOut: number; balance: number; operationsCount: number;
   opsSincePayout: number; initialOps: number; telegramLinked: boolean;
 }
 
-// Правило нарахування: фіксовані ₴ за операцію або % від ₴-обороту.
+// Правило нарахування: ₴ за кожні 100 одиниць валюти операції (250 → 3 сотні).
 // Увімкнення (і зміна правила ввімкненої програми) — лише через вікно з
 // умовами: адмін бачить, що саме і скільки нараховуватиметься, і підтверджує.
 function BonusSettings() {
-  const [saved, setSaved] = useState<BonusConfig>({ enabled: false, mode: 'FIXED', value: 0, minOps: 0 });
+  const [saved, setSaved] = useState<BonusConfig>({ enabled: false, value: 0, minOps: 0 });
   const [draft, setDraft] = useState<BonusConfig>(saved);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,10 +38,10 @@ function BonusSettings() {
     }
   };
 
-  const changed = draft.mode !== saved.mode || draft.value !== saved.value || draft.minOps !== saved.minOps;
-  const unit = draft.mode === 'PERCENT' ? '%' : '₴';
-  const example = (uah: number) =>
-    fmtMoney(draft.mode === 'PERCENT' ? Math.round(uah * draft.value) / 100 : draft.value);
+  const changed = draft.value !== saved.value || draft.minOps !== saved.minOps;
+  // Як на сервері (bonusUnits): сотні округлюються до найближчої — 250 → 3, 249 → 2.
+  const example = (amount: number) => fmtMoney(Math.round(amount / 100) * draft.value);
+  const rule = (c: BonusConfig) => `${fmtMoney(c.value)} ₴ за кожні 100`;
   const openConfirm = () => {
     setError('');
     if (!(draft.value > 0)) { setError('Вкажіть розмір бонусу більше 0'); return; }
@@ -53,23 +54,15 @@ function BonusSettings() {
         <h3 className="font-semibold text-lg">Правило нарахування</h3>
         <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${saved.enabled ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
           {saved.enabled
-            ? `Увімкнена · ${saved.mode === 'PERCENT' ? `${saved.value}% від суми` : `${fmtMoney(saved.value)} ₴ за операцію`}${saved.minOps ? ` · видача після ${saved.minOps} оп.` : ''}`
+            ? `Увімкнена · ${rule(saved)}${saved.minOps ? ` · видача після ${saved.minOps} оп.` : ''}`
             : 'Вимкнена'}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <select value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value as BonusConfig['mode'] })}
-          className="border border-gray-300 rounded px-2 py-1">
-          <option value="FIXED">Фіксовано ₴ за операцію</option>
-          {/* Режим «% від суми» тимчасово прихований (рішення власника 2026-12-28):
-              не вирішено, як перераховувати бонус при редагуванні суми. Показуємо
-              лише якщо він уже збережений — щоб можна було перейти на фіксований. */}
-          {saved.mode === 'PERCENT' && <option value="PERCENT">% від суми операції (₴)</option>}
-        </select>
-        <input type="number" min="0" step={draft.mode === 'PERCENT' ? '0.01' : '1'} value={draft.value}
+        <input type="number" min="0" step="0.01" value={draft.value}
           onChange={(e) => setDraft({ ...draft, value: Number(e.target.value) })}
           className="w-28 border border-gray-300 rounded px-2 py-1 text-right" />
-        <span className="text-gray-500">{unit}</span>
+        <span className="text-gray-500">₴ за кожні 100 одиниць валюти операції</span>
         <span className="text-gray-500 ml-2">видача після</span>
         <input type="number" min="0" step="1" value={draft.minOps}
           onChange={(e) => setDraft({ ...draft, minOps: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
@@ -111,14 +104,14 @@ function BonusSettings() {
             <div className="bg-blue-50 rounded-xl p-4 text-center">
               <div className="text-sm text-gray-500">Нарахування клієнту</div>
               <div className="text-2xl font-bold text-blue-700">
-                {draft.mode === 'PERCENT' ? `${draft.value}% від суми операції` : `${fmtMoney(draft.value)} ₴ за кожну операцію`}
+                {`${fmtMoney(draft.value)} ₴ за кожні 100 одиниць валюти`}
               </div>
               <div className="text-sm text-gray-700 mt-1">
                 {draft.minOps ? `Забрати кешбек — після ${draft.minOps} операцій` : 'Забрати кешбек — будь-коли'}
               </div>
               {saved.enabled && changed && (
                 <div className="text-xs text-gray-500 mt-1">
-                  було: {saved.mode === 'PERCENT' ? `${saved.value}% від суми` : `${fmtMoney(saved.value)} ₴ за операцію`}
+                  було: {rule(saved)}
                   {saved.minOps ? `, видача після ${saved.minOps} оп.` : ', без порогу'}
                 </div>
               )}
@@ -126,12 +119,12 @@ function BonusSettings() {
 
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-gray-500 text-xs text-left"><th className="pb-1">Приклад: операція на</th><th className="pb-1 text-right">Бонус клієнту</th></tr>
+                <tr className="text-gray-500 text-xs text-left"><th className="pb-1">Приклад: обмін</th><th className="pb-1 text-right">Бонус клієнту</th></tr>
               </thead>
               <tbody>
-                {[1_000, 10_000, 100_000].map((u) => (
+                {[49, 50, 249, 250, 1_000].map((u) => (
                   <tr key={u} className="border-t border-gray-100">
-                    <td className="py-1">{fmtMoney(u)} ₴</td>
+                    <td className="py-1">{u} USD / EUR / PLN…</td>
                     <td className="py-1 text-right font-semibold">{example(u)} ₴</td>
                   </tr>
                 ))}
@@ -140,8 +133,9 @@ function BonusSettings() {
 
             <ul className="text-sm text-gray-700 space-y-1.5 list-disc pl-5">
               <li>Бонус нараховується лише за операцію, у якій касир вибрав клієнта (пошук у шапці каси).</li>
+              <li>Сотні рахуються у валюті операції (100 USD = 100 EUR = 100 PLN) і округлюються до найближчої: 249 → 2, 250 → 3, 50 → 1. Обмін менше 50 бонусу не дає і в лічильник операцій не йде.</li>
               {draft.minOps > 0 && (
-                <li>Видати кешбек можна, коли від останньої видачі зібрано {draft.minOps} операцій; після видачі лічильник починається з нуля. Попередні операції клієнта (до системи; вказує касир) зараховуються в перший цикл{draft.mode === 'FIXED' ? ` і дають ${fmtMoney(draft.value)} ₴ за кожну` : ' (у режимі % — без гривень)'}.</li>
+                <li>Видати кешбек можна, коли від останньої видачі зібрано {draft.minOps} операцій; після видачі лічильник починається з нуля. Попередні операції клієнта (до системи; вказує касир) зараховуються в перший цикл{` і дають ${fmtMoney(draft.value)} ₴ за кожну`}.</li>
               )}
               <li>Сума фіксується в момент операції: нові умови не змінюють уже нараховане.</li>
               <li>Сторно операції автоматично знімає її бонус.</li>
@@ -320,7 +314,7 @@ function NotifySettings() {
   };
   const lines = [
     cfg.showName ? '<b>Дякуємо за обмін, Миколай!</b>' : '<b>Дякуємо за обмін!</b>',
-    cfg.showOperation && '💱 20,00 USD → 851,60 грн',
+    cfg.showOperation && '💱 100,00 USD → 4 258,00 грн',
     cfg.showOperation && '📈 Курс: 42.58',
     cfg.showBonus && '🎁 Нараховано бонусів: 1,00 грн',
     cfg.showBonus && '💰 Ваш бонусний баланс: <b>3,00 грн</b>',
