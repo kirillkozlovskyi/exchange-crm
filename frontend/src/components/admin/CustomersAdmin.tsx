@@ -293,6 +293,9 @@ function NotifySettings() {
   const [cfg, setCfg] = useState<NotifyConfig | null>(null);
   const [error, setError] = useState('');
   useEffect(() => { api.get('/settings/bonus-notify').then(({ data }) => setCfg(data)).catch(() => {}); }, []);
+  // Поріг зняття — рядок «Зняти бонуси можна через…» є лише коли він увімкнений.
+  const [bonusMinOps, setBonusMinOps] = useState(0);
+  useEffect(() => { api.get('/settings/bonus').then(({ data }) => setBonusMinOps(Math.max(0, data.minOps || 0))).catch(() => {}); }, []);
   if (!cfg) return null;
   const save = async (patch: Partial<NotifyConfig>) => {
     setError('');
@@ -304,10 +307,12 @@ function NotifySettings() {
     }
   };
   const lines = [
-    '<b>Дякуємо за обмін!</b>',
-    cfg.showName && '👤 Миколай',
-    cfg.showOperation && '💱 Ви віддали 4 500,00 ₴ → отримали 100,00 USD · курс 45',
-    cfg.showBonus && '🎁 +1,00 ₴ · бонусів <b>8,00 ₴</b> · операцій 8 з 10, ще 2 до видачі',
+    cfg.showName ? '<b>Дякуємо за обмін, Миколай!</b>' : '<b>Дякуємо за обмін!</b>',
+    cfg.showOperation && '💱 4 500,00 грн → 100,00 USD',
+    cfg.showOperation && '📈 Курс: 45',
+    cfg.showBonus && '🎁 Нараховано бонусів: 1,00 грн',
+    cfg.showBonus && '💰 Ваш бонусний баланс: <b>8,00 грн</b>',
+    cfg.showBonus && bonusMinOps > 0 && `⏳ Зняти бонуси можна через ${Math.min(2, bonusMinOps)} ${bonusMinOps === 1 ? 'операцію' : 'операції'} (${Math.max(0, bonusMinOps - 2)} з ${bonusMinOps})`,
     cfg.showTime && '🕐 28.12.2026 10:45',
   ].filter(Boolean) as string[];
   return (

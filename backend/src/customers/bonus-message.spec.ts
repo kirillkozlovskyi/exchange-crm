@@ -1,4 +1,4 @@
-import { balanceLine, clientFlows, operationMessage } from './bonus-message';
+import { balanceMessage, clientFlows, operationMessage, opsWord, thresholdLine } from './bonus-message';
 import { OperationsService } from '../operations/operations.service';
 
 // Повідомлення клієнту в Telegram: адмін вирішує, які блоки показувати.
@@ -17,29 +17,50 @@ describe('Повідомлення клієнту про бонуси', () => {
       .toEqual({ gaveAmt: 100, gaveCur: 'USD', gotAmt: 90, gotCur: 'EUR' });
   });
 
-  it('усі блоки: імʼя, операція, бонус, час за Києвом (Railway в UTC)', () => {
+  it('усі блоки, кожен пункт з нового рядка; час за Києвом (Railway в UTC)', () => {
     const m = operationMessage(ALL, 'Миколай', SELL, 1, { balance: 8, opsSincePayout: 8 }, 10);
-    expect(m).toContain('👤 Миколай');
-    expect(m).toContain('Ви віддали 4 500,00 ₴ → отримали 100,00 USD · курс 45');
-    expect(m).toContain('+1,00 ₴ · бонусів <b>8,00 ₴</b> · операцій 8 з 10, ще 2 до видачі');
-    expect(m).toContain('🕐 28.12.2026 10:45'); // 08:45 UTC = 10:45 Київ
+    expect(m.split('\n')).toEqual([
+      '<b>Дякуємо за обмін, Миколай!</b>',
+      '💱 4 500,00 грн → 100,00 USD',
+      '📈 Курс: 45',
+      '🎁 Нараховано бонусів: 1,00 грн',
+      '💰 Ваш бонусний баланс: <b>8,00 грн</b>',
+      '⏳ Зняти бонуси можна через 2 операції (8 з 10)',
+      '🕐 28.12.2026 10:45', // 08:45 UTC = 10:45 Київ
+    ]);
+  });
+
+  it('поріг вимкнено в адмінці → рядка про зняття немає', () => {
+    const m = operationMessage(ALL, null, SELL, 1, { balance: 8, opsSincePayout: 8 }, 0);
+    expect(m).not.toContain('Зняти');
+    expect(m).not.toContain('можна зняти');
   });
 
   it('вимкнені блоки не потрапляють у повідомлення', () => {
     const m = operationMessage({ ...ALL, showName: false, showOperation: false, showTime: false }, 'Миколай', SELL, 1,
       { balance: 8, opsSincePayout: 8 }, 0);
     expect(m).not.toContain('Миколай');
+    expect(m.split('\n')[0]).toBe('<b>Дякуємо за обмін!</b>');
     expect(m).not.toContain('USD');
     expect(m).not.toContain('🕐');
-    expect(m).toContain('бонусів <b>8,00 ₴</b>');
+    expect(m).toContain('Ваш бонусний баланс: <b>8,00 грн</b>');
   });
 
   it('імʼя екранується (HTML-режим Telegram)', () => {
     expect(operationMessage(ALL, '<b>x</b>', SELL, 1, { balance: 1, opsSincePayout: 1 }, 0)).toContain('&lt;b&gt;x&lt;/b&gt;');
   });
 
-  it('поріг досягнуто → «можна отримати в касі»', () => {
-    expect(balanceLine({ balance: 10, opsSincePayout: 12 }, 10)).toContain('операцій 10 з 10 — можна отримати в касі');
+  it('поріг досягнуто → «можна зняти в касі»', () => {
+    expect(thresholdLine({ balance: 10, opsSincePayout: 12 }, 10)).toBe('✅ Бонуси можна зняти в касі');
+  });
+
+  it('відмінювання після «через»: 1 операцію, 3 операції, 5 операцій, 11 операцій, 21 операцію', () => {
+    expect([1, 3, 5, 11, 21].map(opsWord)).toEqual(['операцію', 'операції', 'операцій', 'операцій', 'операцію']);
+  });
+
+  it('«Мій баланс»: баланс і поріг окремими рядками; без імені — без рядка імені', () => {
+    expect(balanceMessage(null, { balance: 5, opsSincePayout: 5 }, 10))
+      .toBe('💰 Ваш бонусний баланс: <b>5,00 грн</b>\n⏳ Зняти бонуси можна через 5 операцій (5 з 10)');
   });
 });
 

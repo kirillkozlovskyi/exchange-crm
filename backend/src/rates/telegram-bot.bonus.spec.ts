@@ -70,7 +70,7 @@ describe('Telegram-бот — бонуси клієнта', () => {
   it('«Мій баланс» від привʼязаного клієнта → баланс і лічильник операцій', async () => {
     const { bot, sent } = setup({ id: 9, name: 'Іван', phone: '380671234567', linked: true });
     await bot.handle({ chat: { id: 500, type: 'private' }, from: { id: 77 }, text: '💰 Мій баланс' });
-    expect(sent()[0].text).toContain('Іван, у вас бонусів <b>5,00 ₴</b> · операцій 5 з 10, ще 5 до видачі');
+    expect(sent()[0].text).toBe('👤 Іван\n💰 Ваш бонусний баланс: <b>5,00 грн</b>\n⏳ Зняти бонуси можна через 5 операцій (5 з 10)');
   });
 
   it('«Мій баланс» при знятій галочці «Імʼя клієнта» → імені в боті немає', async () => {
@@ -78,7 +78,7 @@ describe('Telegram-бот — бонуси клієнта', () => {
     bot.settings.getBonusNotifyConfig.mockResolvedValue({ showName: false });
     await bot.handle({ chat: { id: 500, type: 'private' }, from: { id: 77 }, text: '💰 Мій баланс' });
     expect(sent()[0].text).not.toContain('Іван');
-    expect(sent()[0].text).toContain('У вас бонусів');
+    expect(sent()[0].text).toContain('Ваш бонусний баланс');
   });
 
   it('довільний текст від не-адміна → запрошення поділитися номером (а не «Немає доступу»)', async () => {

@@ -4,7 +4,7 @@ import type { BonusNotifyConfig } from '../settings/settings.service';
 
 const money = (n: number) =>
   Number(n).toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\u00a0/g, ' ');
-const cur = (c: string) => (c === 'UAH' ? '₴' : c);
+const cur = (c: string) => (c === 'UAH' ? 'грн' : c);
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // Railway працює в UTC — час для клієнта завжди за Києвом.
@@ -30,35 +30,51 @@ export function clientFlows(op: OpForMessage) {
   return { gaveAmt: op.amount, gaveCur: op.currency, gotAmt: op.totalUah, gotCur: 'UAH' };
 }
 
-/** «Бонусів 8.00 ₴ · операцій 8 з 10, ще 2 до видачі». */
-export function balanceLine(b: BalanceForMessage, minOps: number): string {
-  let s = `бонусів <b>${money(b.balance)} ₴</b>`;
-  if (minOps > 0) {
-    const left = Math.max(0, minOps - b.opsSincePayout);
-    s += ` · операцій ${Math.min(b.opsSincePayout, minOps)} з ${minOps}`;
-    s += left ? `, ще ${left} до видачі` : ' — можна отримати в касі';
-  }
-  return s;
+// Після «через»: «1 операцію», «2 операції», «5 операцій».
+export function opsWord(n: number): string {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return 'операцію';
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return 'операції';
+  return 'операцій';
 }
 
-/** Повідомлення після операції: блоки вмикає адмін у налаштуваннях. */
+/** Рядок про поріг зняття (лише якщо поріг увімкнено в адмінці). */
+export function thresholdLine(b: BalanceForMessage, minOps: number): string | null {
+  if (!(minOps > 0)) return null;
+  const left = Math.max(0, minOps - b.opsSincePayout);
+  return left
+    ? `⏳ Зняти бонуси можна через ${left} ${opsWord(left)} (${Math.min(b.opsSincePayout, minOps)} з ${minOps})`
+    : '✅ Бонуси можна зняти в касі';
+}
+
+/**
+ * Повідомлення після операції — кожен пункт з нового рядка; блоки вмикає
+ * адмін у налаштуваннях (імʼя, операція, бонуси, час).
+ */
 export function operationMessage(
   cfg: BonusNotifyConfig, name: string | null, op: OpForMessage, bonusAmount: number,
   bal: BalanceForMessage, minOps: number,
 ): string {
-  const lines = ['<b>Дякуємо за обмін!</b>'];
-  if (cfg.showName && name?.trim()) lines.push(`👤 ${esc(name.trim())}`);
+  // Імʼя — у вітанні, якщо його показ увімкнено в адмінці.
+  const who = cfg.showName && name?.trim() ? `, ${esc(name.trim())}` : '';
+  const lines = [`<b>Дякуємо за обмін${who}!</b>`];
   if (cfg.showOperation) {
     const f = clientFlows(op);
-    lines.push(`💱 Ви віддали ${money(f.gaveAmt)} ${cur(f.gaveCur)} → отримали ${money(f.gotAmt)} ${cur(f.gotCur)} · курс ${Number(op.rate)}`);
+    lines.push(`💱 ${money(f.gaveAmt)} ${cur(f.gaveCur)} → ${money(f.gotAmt)} ${cur(f.gotCur)}`);
+    lines.push(`📈 Курс: ${Number(op.rate)}`);
   }
-  if (cfg.showBonus) lines.push(`🎁 +${money(bonusAmount)} ₴ · ${balanceLine(bal, minOps)}`);
+  if (cfg.showBonus) {
+    lines.push(`🎁 Нараховано бонусів: ${money(bonusAmount)} грн`);
+    lines.push(`💰 Ваш бонусний баланс: <b>${money(bal.balance)} грн</b>`);
+    const t = thresholdLine(bal, minOps);
+    if (t) lines.push(t);
+  }
   if (cfg.showTime) lines.push(`🕐 ${kyivTime(op.createdAt)}`);
   return lines.join('\n');
 }
 
 /** Відповідь на «Мій баланс». */
 export function balanceMessage(name: string | null, bal: BalanceForMessage, minOps: number): string {
-  const hi = name?.trim() ? `${esc(name.trim())}, у` : 'У';
-  return `${hi} вас ${balanceLine(bal, minOps)}.`;
+  const lines = [name?.trim() ? `👤 ${esc(name.trim())}` : null, `💰 Ваш бонусний баланс: <b>${money(bal.balance)} грн</b>`, thresholdLine(bal, minOps)];
+  return lines.filter(Boolean).join('\n');
 }
