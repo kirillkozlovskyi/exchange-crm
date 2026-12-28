@@ -75,6 +75,7 @@ function opPrisma() {
     },
     operationEdit: { create: jest.fn().mockResolvedValue({ id: 1 }) },
     $queryRawUnsafe: jest.fn().mockResolvedValue([{ nextval: 1n }]),
+    telegramContact: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({}), delete: jest.fn().mockResolvedValue({}) },
   };
 }
 const profitStub = { recomputeShiftOps: jest.fn().mockResolvedValue(undefined) };
@@ -386,9 +387,10 @@ describe('CustomersService', () => {
   const balanceStubs = {
     operation: { aggregate: jest.fn().mockResolvedValue({ _sum: { bonusAmount: 0 } }), count: jest.fn().mockResolvedValue(0) },
     cashMovement: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }), findFirst: jest.fn().mockResolvedValue(null) },
+    telegramContact: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({}), delete: jest.fn().mockResolvedValue({}) },
   };
   const svcSettings = (cfg: any = { enabled: true, mode: 'FIXED', value: 1, minOps: 0 }) =>
-    ({ getBonusConfig: jest.fn().mockResolvedValue(cfg) }) as any;
+    ({ getBonusConfig: jest.fn().mockResolvedValue(cfg), getBonusNotifyConfig: jest.fn().mockResolvedValue({ showName: true }) }) as any;
 
   function priorPrisma(payouts: number) {
     return {
@@ -481,6 +483,60 @@ describe('CustomersService', () => {
     };
     const res: any = await new CustomersService(prisma as any, svcSettings()).create({ name: ' Іван ', phone: '067 123 45 67' });
     expect(res).toMatchObject({ phone: '380671234567', name: 'Іван', balance: 0 });
+  });
+
+  it('касир додає клієнта, який раніше ділився номером з ботом → чат привʼязується, людину вітає бот', async () => {
+    const telegram = { sendToChat: jest.fn().mockResolvedValue(true) };
+    const prisma: any = {
+      ...balanceStubs,
+      customer: {
+        findUnique: jest.fn(({ where }: any) => Promise.resolve(where.id ? { initialOps: 0, initialBonus: 0 } : null)),
+        create: jest.fn(({ data }: any) => Promise.resolve({ id: 2, telegramChatId: null, ...data })),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        update: jest.fn(({ data }: any) => Promise.resolve({ id: 2, phone: '380671234567', name: 'Іван', ...data })),
+      },
+      telegramContact: { ...balanceStubs.telegramContact, findFirst: jest.fn().mockResolvedValue({ chatId: '555', phone: '380671234567' }), delete: jest.fn().mockResolvedValue({}) },
+    };
+    const res: any = await new CustomersService(prisma, svcSettings(), telegram as any).create({ name: 'Іван', phone: '0671234567' });
+    expect(prisma.customer.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { telegramChatId: '555' } });
+    expect(prisma.telegramContact.delete).toHaveBeenCalledWith({ where: { chatId: '555' } });
+    expect(telegram.sendToChat).toHaveBeenCalledWith('555', expect.stringContaining('додано в бонусну програму'));
+    expect(res.telegramLinked).toBe(true);
+    expect(res.telegramChatId).toBeUndefined(); // chat id назовні не віддаємо
+  });
+
+  it('привітання при привʼязці без імені, якщо галочку «Імʼя клієнта» знято', async () => {
+    const telegram = { sendToChat: jest.fn().mockResolvedValue(true) };
+    const prisma: any = {
+      ...balanceStubs,
+      customer: {
+        findUnique: jest.fn(({ where }: any) => Promise.resolve(where.id ? { initialOps: 0, initialBonus: 0 } : null)),
+        create: jest.fn(({ data }: any) => Promise.resolve({ id: 2, telegramChatId: null, ...data })),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        update: jest.fn(({ data }: any) => Promise.resolve({ id: 2, phone: '380671234567', name: 'Іван', ...data })),
+      },
+      telegramContact: { ...balanceStubs.telegramContact, findFirst: jest.fn().mockResolvedValue({ chatId: '555', phone: '380671234567' }) },
+    };
+    const settings = { getBonusConfig: jest.fn().mockResolvedValue({ enabled: true, mode: 'FIXED', value: 1, minOps: 0 }),
+      getBonusNotifyConfig: jest.fn().mockResolvedValue({ showName: false }) };
+    await new CustomersService(prisma, settings as any, telegram as any).create({ name: 'Іван', phone: '0671234567' });
+    expect(telegram.sendToChat.mock.calls[0][1]).not.toContain('Іван');
+  });
+
+  it('номера в боті не було → нічого не привʼязуємо й не пишемо', async () => {
+    const telegram = { sendToChat: jest.fn() };
+    const prisma: any = {
+      ...balanceStubs,
+      customer: {
+        findUnique: jest.fn(({ where }: any) => Promise.resolve(where.id ? { initialOps: 0, initialBonus: 0 } : null)),
+        create: jest.fn(({ data }: any) => Promise.resolve({ id: 2, telegramChatId: null, ...data })),
+        update: jest.fn(),
+      },
+    };
+    const res: any = await new CustomersService(prisma, svcSettings(), telegram as any).create({ phone: '0671234567' });
+    expect(prisma.customer.update).not.toHaveBeenCalled();
+    expect(telegram.sendToChat).not.toHaveBeenCalled();
+    expect(res.telegramLinked).toBe(false);
   });
 
   it('паперова картка: 7 наліпок × 1 ₴ → бонус 7 ₴ знімком при додаванні', async () => {

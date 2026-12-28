@@ -1,7 +1,24 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import api from '../../api/axios';
 import { useNumberFormat } from '../../context/NumberFormatContext';
 import { ALL_BUILTIN_SOURCES, isBuiltinSource } from '../../lib/cash-movement-sources';
+
+// Розгортувана покрокова інструкція до блоку налаштувань (як у «токен і chat ID»).
+function HelpToggle({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen((v) => !v)} className="text-sm text-blue-600 hover:underline">
+        {open ? '▲ Сховати інструкцію' : `▼ ${title}`}
+      </button>
+      {open && (
+        <ol className="mt-2 text-xs text-gray-600 bg-blue-50 rounded-lg p-3 space-y-1.5 list-decimal list-inside">
+          {children}
+        </ol>
+      )}
+    </div>
+  );
+}
 
 function Toggle({ enabled, onChange }: { enabled: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -406,6 +423,7 @@ function TelegramSettings() {
           <li>Відкрийте чат зі <b>своїм</b> ботом і натисніть <b>Start</b> (без цього бот не зможе вам писати).</li>
           <li>Знайдіть <b>@userinfobot</b> → Start → він покаже ваш <b>Id</b> — це chat ID.</li>
           <li>Збережіть і натисніть «Надіслати тестове».</li>
+          <li>Бот підхоплює новий токен сам, протягом хвилини — перезапускати сервер не треба.</li>
         </ol>
       )}
 
@@ -438,6 +456,16 @@ function TelegramSettings() {
             </p>
           </div>
         </div>
+
+        <HelpToggle title="Як підключити канал">
+          <li><b>Створіть канал</b> у Telegram: на Mac — іконка ✏️ (квадрат з олівцем) над списком чатів → «Новий канал»; у Telegram Desktop — ☰ → «Створити канал»; на телефоні — ✏️ → «Новий канал». Тип — <b>публічний</b> (простіше) з посиланням, напр. <code className="bg-white px-1 rounded">kursy_obmin</code>.</li>
+          <li>Відкрийте канал → назва вгорі → <b>«Адміністратори»</b> → <b>«Додати адміністратора»</b> → знайдіть свого бота за @username і дайте право <b>«Публікація повідомлень»</b>.</li>
+          <li>Натисніть <b>«+ Додати канал»</b> нижче і впишіть ID: для публічного — <code className="bg-white px-1 rounded">@kursy_obmin</code> (посилання з @). Для приватного — числовий <code className="bg-white px-1 rounded">-100…</code>: перешліть будь-який пост з каналу боту <b>@userinfobot</b>, він покаже ID.</li>
+          <li><b>Назва</b> — необов'язкова, лише щоб тут відрізняти канали між собою.</li>
+          <li><b>Точка</b> — курси якої точки йдуть у цей канал; «усі точки» — пости кожної точки.</li>
+          <li><b>Стиль</b> — вигляд картинки з курсами саме для цього каналу; «загальний стиль» — той, що на сторінці «Картка курсів».</li>
+          <li>Натисніть <b>«Зберегти»</b>, далі «Картка курсів» → виберіть точку → <b>«📤 Опублікувати»</b> — пост має з'явитися в каналі.</li>
+        </HelpToggle>
 
         {channels.length === 0 && <p className="text-xs text-gray-400">Каналів ще немає.</p>}
         {channels.map((c, i) => (
@@ -611,6 +639,16 @@ function BotAdmins() {
         </p>
       </div>
 
+      <HelpToggle title="Як додати адміна бота">
+        <li>Людина, яка змінюватиме курси, відкриває вашого бота в Telegram і натискає <b>«Старт»</b>.</li>
+        <li>Надсилає боту <code className="bg-white px-1 rounded">/id</code> — бот відповість числом, напр. <code className="bg-white px-1 rounded">123456789</code>. Це її Telegram ID; хай перешле його вам.</li>
+        <li>Впишіть це число в поле <b>«Telegram ID»</b> нижче.</li>
+        <li>У списку <b>«користувач системи»</b> виберіть, від чийого імені записувати зміну курсу (видно в історії курсів).</li>
+        <li>Натисніть <b>«+ Додати»</b>.</li>
+        <li>Тепер ця людина може міняти курс повідомленням боту: перший рядок — код точки, далі по рядку на валюту «ВАЛЮТА купівля продаж», напр.<br /><code className="bg-white px-1 rounded">Т2<br />USD 44.50 45.10<br />EUR 51.00 51.80</code></li>
+        <li>Не адмінам бот на такі команди відповідає «Немає доступу», а на звичайні повідомлення — пропонує бонусну програму.</li>
+      </HelpToggle>
+
       {admins.length === 0 && <p className="text-xs text-gray-400">Ще нікого не додано.</p>}
       {admins.map((a) => (
         <div key={a.tgId} className="flex items-center gap-2 text-sm">
@@ -671,6 +709,13 @@ export function NotificationsSettings() {
 
       <div className="bg-white rounded-xl shadow p-6 space-y-5">
         <h3 className="font-semibold text-gray-800 text-base">🔔 Поріг великої операції</h3>
+
+        <HelpToggle title="Як це працює">
+          <li>Впишіть суму в гривнях, напр. <code className="bg-white px-1 rounded">100000</code>, і натисніть «Зберегти».</li>
+          <li>Коли касир проводить операцію на цю суму або більшу, бот пише власнику на <b>Chat ID</b> з блоку «Telegram-сповіщення» вище: точка, касир, валюта, сума, курс.</li>
+          <li>Для валютних операцій рахується гривневий еквівалент, напр. 2 500 USD × 44.80 = 112 000 ₴.</li>
+          <li>Щоб вимкнути — впишіть <code className="bg-white px-1 rounded">0</code> і збережіть.</li>
+        </HelpToggle>
 
         <div className="space-y-2">
           <label className="text-sm font-medium text-gray-700">Сума, ₴</label>

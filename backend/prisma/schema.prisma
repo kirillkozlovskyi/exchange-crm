@@ -240,6 +240,17 @@ model CashMovement {
   customerId  Int?
 }
 
+// Номер, яким людина поділилась з ботом ДО того, як касир додав її в клієнти.
+// Не клієнт: щойно касир додасть клієнта з цим номером — чат привʼяжеться сам,
+// а запис видаляється. Один чат — один номер.
+model TelegramContact {
+  chatId    String   @id
+  phone     String
+  createdAt DateTime @default(now())
+
+  @@index([phone])
+}
+
 // Клієнт бонусної програми. Телефон нормалізований (380XXXXXXXXX), унікальний.
 model Customer {
   id            Int            @id @default(autoincrement())

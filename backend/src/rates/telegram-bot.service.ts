@@ -69,20 +69,14 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
   ) {}
 
   async onApplicationBootstrap() {
-    // Стартуємо лише якщо є токен — інакше бот просто не працює.
-    const token = await this.token();
-    if (!token) {
-      this.logger.log('Telegram-бот: токен не налаштовано — команди вимкнено.');
-      return;
-    }
-    // Пропускаємо накопичені за час простою апдейти: інакше при рестарті бот
-    // повторно виконав би старі команди зміни курсу. offset=-1 бере лише
-    // останній апдейт, і ми встановлюємо offset за ним.
-    await this.drainOldUpdates();
     this.running = true;
     void this.poll();
-    this.logger.log('Telegram-бот: приймання команд увімкнено (long-polling).');
   }
+
+  // Токен, з яким зараз працює цикл. Токен вставляють в адмінці вже після
+  // старту сервера — без цього бот мовчав до ручного перезапуску бекенду.
+  private activeToken = '';
+  private warnedNoToken = false;
 
   onModuleDestroy() {
     this.running = false;
@@ -121,6 +115,24 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
   /** Цикл long-poll. Кожна ітерація чекає до 25 с на нові апдейти. */
   private async poll() {
     if (!this.running) return;
+    const token = await this.token().catch(() => '');
+    if (!token) {
+      if (!this.warnedNoToken) this.logger.log('Telegram-бот: токен не налаштовано — команди вимкнено (перевірка щохвилини).');
+      this.warnedNoToken = true;
+      this.activeToken = '';
+      this.timer = setTimeout(() => this.poll(), 60_000);
+      return;
+    }
+    if (token !== this.activeToken) {
+      // Новий токен (старт сервера або зміна в адмінці). Пропускаємо накопичені
+      // апдейти: інакше бот повторно виконав би старі команди зміни курсу.
+      // Для іншого бота offset старого не підходить — тому скидаємо.
+      this.offset = 0;
+      await this.drainOldUpdates();
+      this.activeToken = token;
+      this.warnedNoToken = false;
+      this.logger.log('Telegram-бот: приймання команд увімкнено (long-polling).');
+    }
     try {
       const { data } = await this.api('getUpdates', { offset: this.offset, timeout: 25 });
       for (const upd of data.result ?? []) {
@@ -220,6 +232,8 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
     if (!cfg.enabled) return this.reply(chatId, 'Бонусна програма зараз не діє.');
     const linked = await this.prisma.customer.findUnique({ where: { telegramChatId: String(chatId) } });
     if (linked) return this.handleBalance(chatId);
+    const pending = await this.prisma.telegramContact.findUnique({ where: { chatId: String(chatId) } });
+    if (pending) return this.reply(chatId, 'Ваш номер збережено. Назвіть його касиру під час обміну — і бонуси з\'являтимуться тут автоматично.');
     return this.reply(
       chatId,
       '🎁 <b>Бонусна програма</b>\n\nЩоб бачити свої бонуси, поділіться номером телефону — тим, який ви називаєте в касі.',
@@ -245,16 +259,22 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
     }
     const phone = normalizePhone(String(msg.contact.phone_number ?? ''));
     const customer = phone ? await this.prisma.customer.findUnique({ where: { phone } }) : null;
+    const chat = String(chatId);
     if (!customer) {
-      return this.reply(chatId,
-        'Цього номера ще немає в бонусній програмі. Назвіть його касиру під час обміну — і бонуси почнуть накопичуватись.',
+      // Ще не клієнт — запам'ятовуємо номер окремо (не в базі клієнтів): щойно
+      // касир додасть клієнта з цим номером, чат привʼяжеться сам.
+      if (phone) await this.prisma.telegramContact.upsert({
+        where: { chatId: chat }, update: { phone, createdAt: new Date() }, create: { chatId: chat, phone },
+      });
+      return this.reply(chat,
+        'Ваш номер збережено. Назвіть його касиру під час обміну — і бонуси з\'являтимуться тут автоматично.',
         { remove_keyboard: true });
     }
-    const chat = String(chatId);
     // Один чат — один клієнт: знімаємо прив'язку з попереднього номера.
     await this.prisma.$transaction([
       this.prisma.customer.updateMany({ where: { telegramChatId: chat, NOT: { id: customer.id } }, data: { telegramChatId: null } }),
       this.prisma.customer.update({ where: { id: customer.id }, data: { telegramChatId: chat } }),
+      this.prisma.telegramContact.deleteMany({ where: { chatId: chat } }),
     ]);
     await this.reply(chatId, '✅ Номер підтверджено. Тепер після кожного обміну тут з\'являтимуться ваші бонуси.');
     return this.handleBalance(chatId);
@@ -263,8 +283,11 @@ export class TelegramBotService implements OnApplicationBootstrap, OnModuleDestr
   private async handleBalance(chatId: number) {
     const customer = await this.prisma.customer.findUnique({ where: { telegramChatId: String(chatId) } });
     if (!customer) return this.clientWelcome(chatId);
-    const [bal, cfg] = await Promise.all([getCustomerBalance(this.prisma, customer.id), this.settings.getBonusConfig()]);
-    return this.reply(chatId, balanceMessage(customer.name, bal, cfg.minOps),
+    const [bal, cfg, notify] = await Promise.all([
+      getCustomerBalance(this.prisma, customer.id), this.settings.getBonusConfig(), this.settings.getBonusNotifyConfig(),
+    ]);
+    // Галочка «Імʼя клієнта» в адмінці діє на ВСІ повідомлення бота.
+    return this.reply(chatId, balanceMessage(notify.showName ? customer.name : null, bal, cfg.minOps),
       { keyboard: [[{ text: BALANCE_BTN }]], resize_keyboard: true });
   }
 

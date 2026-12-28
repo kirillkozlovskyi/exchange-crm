@@ -68,5 +68,21 @@ export function opsLeftToPayout(cfg: BonusConfig, opsSincePayout: number): numbe
 export async function findOrCreateCustomerByPhone(db: any, rawPhone: string) {
   const phone = normalizePhone(rawPhone);
   if (!phone) throw new BadRequestException('Некоректний номер телефону клієнта');
-  return db.customer.upsert({ where: { phone }, update: {}, create: { phone } });
+  const c = await db.customer.upsert({ where: { phone }, update: {}, create: { phone } });
+  return (await linkPendingTelegram(db, c)) ?? c;
+}
+
+/**
+ * Людина раніше поділилась цим номером з ботом, а касир щойно додав клієнта
+ * (або виправив йому номер) — привʼязуємо її чат. Повертає оновленого клієнта
+ * або null, якщо привʼязувати нічого. Один чат — один клієнт.
+ */
+export async function linkPendingTelegram(db: any, customer: { id: number; phone: string; telegramChatId?: string | null }) {
+  if (customer.telegramChatId) return null;
+  const pending = await db.telegramContact.findFirst({ where: { phone: customer.phone }, orderBy: { createdAt: 'desc' } });
+  if (!pending) return null;
+  await db.customer.updateMany({ where: { telegramChatId: pending.chatId }, data: { telegramChatId: null } });
+  const updated = await db.customer.update({ where: { id: customer.id }, data: { telegramChatId: pending.chatId } });
+  await db.telegramContact.delete({ where: { chatId: pending.chatId } });
+  return updated;
 }

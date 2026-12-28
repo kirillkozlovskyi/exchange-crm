@@ -1,11 +1,12 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
-import { getCustomerBalance, normalizePhone } from './bonus';
+import { TelegramService } from '../telegram/telegram.service';
+import { getCustomerBalance, linkPendingTelegram, normalizePhone } from './bonus';
 
 @Injectable()
 export class CustomersService {
-  constructor(private prisma: PrismaService, private settings: SettingsService) {}
+  constructor(private prisma: PrismaService, private settings: SettingsService, @Optional() private telegram?: TelegramService) {}
 
   // Сам chat id назовні не віддаємо — лише ознаку «клієнт підключив бота».
   private async withBalance<T extends { id: number; telegramChatId?: string | null }>({ telegramChatId, ...c }: T) {
@@ -49,7 +50,8 @@ export class CustomersService {
     const cfg = await this.settings.getBonusConfig();
     const initialBonus = initialOps > 0 && cfg.enabled && cfg.mode === 'FIXED'
       ? Math.round(initialOps * cfg.value * 100) / 100 : 0;
-    return this.withBalance(await this.prisma.customer.create({ data: { phone, name, initialOps, initialBonus } }));
+    const created = await this.prisma.customer.create({ data: { phone, name, initialOps, initialBonus } });
+    return this.withBalance((await this.linkTelegram(created)) ?? created);
   }
 
   /**
@@ -121,6 +123,20 @@ export class CustomersService {
       if (other && other.id !== id) throw new ConflictException('Цей номер уже має інший клієнт');
       data.phone = phone;
     }
-    return this.withBalance(await this.prisma.customer.update({ where: { id }, data }));
+    const updated = await this.prisma.customer.update({ where: { id }, data });
+    return this.withBalance((data.phone ? await this.linkTelegram(updated) : null) ?? updated);
+  }
+
+  /** Привʼязати чат, якщо людина вже ділилась цим номером з ботом, і привітати її там. */
+  private async linkTelegram(c: { id: number; phone: string; name?: string | null; telegramChatId?: string | null }) {
+    const linked = await linkPendingTelegram(this.prisma, c);
+    if (linked?.telegramChatId) {
+      // Галочка «Імʼя клієнта» в адмінці діє на всі повідомлення бота.
+      const name = (await this.settings.getBonusNotifyConfig()).showName ? linked.name : null;
+      void this.telegram?.sendToChat(linked.telegramChatId,
+        `🎁 ${name ? `${name}, вас` : 'Вас'} додано в бонусну програму. Тепер тут з'являтимуться ваші бонуси після кожного обміну.`,
+      ).catch(() => {});
+    }
+    return linked;
   }
 }
