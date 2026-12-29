@@ -132,13 +132,7 @@ function PickerBody({
   }, [value?.id, onChange]);
   useEffect(() => { setActive(found.length ? 0 : -1); }, [found]);
   const [adding, setAdding] = useState(false);
-  const [name, setName] = useState('');
-  // Наліпки з паперової картки (переносить касир при додаванні клієнта).
-  const [initialOps, setInitialOps] = useState('');
   const cfg = useBonusConfig();
-  const [phone, setPhone] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
   // Запит пошуку ще в дорозі — Enter не має сприйняти порожній список як «не знайдено».
   const [searching, setSearching] = useState(false);
 
@@ -158,7 +152,7 @@ function PickerBody({
 
   const pick = (c: Customer) => {
     onChange(c);
-    setQ(''); setFound([]); setAdding(false); setError('');
+    setQ(''); setFound([]); setAdding(false);
   };
 
   // ↓/↑ — рух по підказках, Enter — вибрати (без збігів — «Додати клієнта»),
@@ -178,70 +172,12 @@ function PickerBody({
     }
   };
 
-  const startAdd = () => {
-    // Що касир уже ввів у пошук — підставляємо в потрібне поле.
-    const digits = q.replace(/\D/g, '');
-    if (digits.length >= 7) { setPhone(phoneLocalDigits(q)); setName(''); } else { setName(q.trim()); setPhone(''); }
-    setInitialOps(''); setAdding(true); setError('');
-  };
-
-  // Backspace по символу маски («)», «-», пробіл) цифр не змінює — тоді
-  // прибираємо останню цифру, інакше курсор «застрягає» на розділювачі.
-  const onPhoneInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const v = e.target.value;
-    let next = phoneLocalDigits(v);
-    if (next === phone && v.length < maskPhone(phone).length) next = phone.slice(0, -1);
-    setPhone(next);
-  };
-
-  const save = async () => {
-    setSaving(true); setError('');
-    try {
-      const { data } = await api.post('/customers', { name, phone: '380' + phone, initialOps: parseInt(initialOps) || 0 });
-      pick(data);
-    } catch (e: any) {
-      // Такий номер уже є — просто вибираємо наявного клієнта.
-      const existing = e.response?.data?.customer;
-      if (e.response?.status === 409 && existing) pick(existing);
-      else setError(e.response?.data?.message || 'Не вдалося додати клієнта');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // Новий клієнт — у спливаючому вікні: у шапці каси для форми немає місця.
+  const startAdd = () => setAdding(true);
+  // Що касир уже ввів у пошук — підставляємо в потрібне поле.
+  const qIsPhone = q.replace(/\D/g, '').length >= 7;
   const addModal = adding && (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onClick={() => setAdding(false)}>
-      <div className="bg-white text-gray-800 rounded-xl shadow-xl w-full max-w-sm p-5 space-y-3 text-sm" onClick={(e) => e.stopPropagation()}>
-        <div className="font-semibold text-base">Новий клієнт</div>
-        <div className="flex flex-col gap-2">
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Імʼя" autoFocus {...NO_AUTOFILL} name="crm-customer-name"
-            className="border border-gray-300 rounded px-2 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400" />
-          <input value={maskPhone(phone)} onChange={onPhoneInput} placeholder="+380 (__) ___-__-__" inputMode="tel" {...NO_AUTOFILL} name="crm-customer-phone"
-            className="border border-gray-300 rounded px-2 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400" />
-          <label className="flex items-center justify-between gap-2 text-gray-600">
-            <span>Попередні операції <span className="text-gray-400">(до системи)</span></span>
-            <input type="number" min="0" step="1" value={initialOps} onChange={(e) => setInitialOps(e.target.value.replace(/\D/g, ''))}
-              placeholder="0" inputMode="numeric" {...NO_AUTOFILL} name="crm-customer-stickers"
-              className="w-20 border border-gray-300 rounded px-2 py-2 text-right focus:outline-none focus:ring-2 focus:ring-blue-400" />
-          </label>
-          {(parseInt(initialOps) || 0) > 0 && cfg?.enabled && (
-            <p className="text-xs text-gray-500">
-              {`На баланс одразу: ${parseInt(initialOps)} × ${fmtMoney(cfg.value)} ₴ = ${fmtMoney(parseInt(initialOps) * cfg.value)} ₴`}
-            </p>
-          )}
-        </div>
-        {error && <p className="text-red-500 text-xs">{error}</p>}
-        <div className="flex gap-2">
-          <button type="button" onClick={() => setAdding(false)}
-            className="flex-1 py-2 rounded border border-gray-300 text-gray-700 hover:bg-gray-50">Скасувати</button>
-          <button type="button" onClick={save} disabled={saving || phone.length !== 9}
-            className="flex-1 py-2 rounded bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50">
-            {saving ? 'Збереження…' : 'Додати'}
-          </button>
-        </div>
-      </div>
-    </div>
+    <CustomerAddModal initialName={qIsPhone ? '' : q.trim()} initialPhone={qIsPhone ? phoneLocalDigits(q) : ''}
+      onClose={() => setAdding(false)} onAdded={pick} onExisting={pick} />
   );
 
   const addButton = (
@@ -314,6 +250,83 @@ function PickerBody({
   );
 }
 
+/**
+ * Новий клієнт — у спливаючому вікні (у шапці каси для форми немає місця).
+ * Спільне для каси й адмінки. onExisting — що робити, коли номер уже є в базі
+ * (каса просто вибирає наявного клієнта); не задано — показуємо помилку сервера.
+ */
+export function CustomerAddModal({ initialName = '', initialPhone = '', onClose, onAdded, onExisting }: {
+  initialName?: string; initialPhone?: string; // телефон — 9 цифр після +380
+  onClose: () => void;
+  onAdded: (c: Customer) => void;
+  onExisting?: (c: Customer) => void;
+}) {
+  const [name, setName] = useState(initialName);
+  const [phone, setPhone] = useState(initialPhone);
+  // Наліпки з паперової картки (переносяться при додаванні клієнта).
+  const [initialOps, setInitialOps] = useState('');
+  const cfg = useBonusConfig();
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Backspace по символу маски («)», «-», пробіл) цифр не змінює — тоді
+  // прибираємо останню цифру, інакше курсор «застрягає» на розділювачі.
+  const onPhoneInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = e.target.value;
+    let next = phoneLocalDigits(v);
+    if (next === phone && v.length < maskPhone(phone).length) next = phone.slice(0, -1);
+    setPhone(next);
+  };
+
+  const save = async () => {
+    setSaving(true); setError('');
+    try {
+      const { data } = await api.post('/customers', { name, phone: '380' + phone, initialOps: parseInt(initialOps) || 0 });
+      onAdded(data);
+    } catch (e: any) {
+      const existing = e.response?.data?.customer;
+      if (e.response?.status === 409 && existing && onExisting) onExisting(existing);
+      else setError(e.response?.data?.message || 'Не вдалося додати клієнта');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onClick={() => onClose()}>
+      <div className="bg-white text-gray-800 rounded-xl shadow-xl w-full max-w-sm p-5 space-y-3 text-sm" onClick={(e) => e.stopPropagation()}>
+        <div className="font-semibold text-base">Новий клієнт</div>
+        <div className="flex flex-col gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Імʼя" autoFocus {...NO_AUTOFILL} name="crm-customer-name"
+            className="border border-gray-300 rounded px-2 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          <input value={maskPhone(phone)} onChange={onPhoneInput} placeholder="+380 (__) ___-__-__" inputMode="tel" {...NO_AUTOFILL} name="crm-customer-phone"
+            className="border border-gray-300 rounded px-2 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          <label className="flex items-center justify-between gap-2 text-gray-600">
+            <span>Попередні нарахування <span className="text-gray-400">(кількість)</span></span>
+            <input type="number" min="0" step="1" value={initialOps} onChange={(e) => setInitialOps(e.target.value.replace(/\D/g, ''))}
+              placeholder="0" inputMode="numeric" {...NO_AUTOFILL} name="crm-customer-stickers"
+              className="w-20 border border-gray-300 rounded px-2 py-2 text-right focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </label>
+          {(parseInt(initialOps) || 0) > 0 && cfg?.enabled && (
+            <p className="text-xs text-gray-500">
+              {`На баланс одразу: ${parseInt(initialOps)} × ${fmtMoney(cfg.value)} ₴ = ${fmtMoney(parseInt(initialOps) * cfg.value)} ₴`}
+            </p>
+          )}
+        </div>
+        {error && <p className="text-red-500 text-xs">{error}</p>}
+        <div className="flex gap-2">
+          <button type="button" onClick={() => onClose()}
+            className="flex-1 py-2 rounded border border-gray-300 text-gray-700 hover:bg-gray-50">Скасувати</button>
+          <button type="button" onClick={save} disabled={saving || phone.length !== 9}
+            className="flex-1 py-2 rounded bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50">
+            {saving ? 'Збереження…' : 'Додати'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Картка клієнта: дані + видача кешбеку (з шапки каси — у два кліки). */
 function CustomerCard({ customer, shiftId, onClose, onFresh, onPaid }: {
   customer: Customer; shiftId: number; onClose: () => void;
@@ -376,7 +389,7 @@ function CustomerCard({ customer, shiftId, onClose, onFresh, onPaid }: {
 }
 
 /**
- * Попередні операції — зроблені клієнтом ще до системи. Зараховуються в перший
+ * Попередні нарахування (до системи). Зараховуються в перший
  * цикл (лише до першої видачі) і дають бонус за поточною ставкою.
  */
 function PriorOpsBox({ customer, cfg, onAdded }: {
@@ -388,7 +401,7 @@ function PriorOpsBox({ customer, cfg, onAdded }: {
   const num = parseInt(n) || 0;
   const add = async () => {
     if (!(num > 0)) return;
-    if (!window.confirm(`Додати ${num} попередніх операцій клієнту ${customer.name || customer.phone}?`)) return;
+    if (!window.confirm(`Додати попередні нарахування (${num}) клієнту ${customer.name || customer.phone}?`)) return;
     setBusy(true); setError('');
     try {
       const { data } = await api.patch(`/customers/${customer.id}/prior-ops`, { count: num });
@@ -402,7 +415,7 @@ function PriorOpsBox({ customer, cfg, onAdded }: {
   return (
     <div className="border border-gray-200 rounded-lg p-3 space-y-2">
       <div className="flex items-center justify-between">
-        <span className="font-semibold text-gray-700">Попередні операції</span>
+        <span className="font-semibold text-gray-700">Попередні нарахування</span>
         <span className="text-xs text-gray-500">враховано: {customer.initialOps ?? 0}</span>
       </div>
       <div className="flex gap-2">
@@ -420,7 +433,7 @@ function PriorOpsBox({ customer, cfg, onAdded }: {
         </p>
       )}
       {error && <p className="text-xs text-red-600">{error}</p>}
-      <p className="text-[11px] text-gray-400">Операції клієнта до системи. Можна додати лише до першої видачі кешбеку.</p>
+      <p className="text-[11px] text-gray-400">Кожне нарахування — ставка бонусу і +1 до лічильника видачі. Можна додати лише до першої видачі кешбеку.</p>
     </div>
   );
 }

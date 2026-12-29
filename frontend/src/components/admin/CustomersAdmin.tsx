@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import api from '../../api/axios';
 import { fmtMoney } from '../../lib/format';
-import { fmtPhone, resetBonusConfigCache, CustomerEditForm } from '../cashier/CustomerPicker';
+import { fmtPhone, resetBonusConfigCache, CustomerAddModal, CustomerEditForm } from '../cashier/CustomerPicker';
 
 // value — ₴ за кожні 100 одиниць валюти операції.
 interface BonusConfig { enabled: boolean; value: number; minOps: number }
@@ -135,7 +135,7 @@ function BonusSettings() {
               <li>Бонус нараховується лише за операцію, у якій касир вибрав клієнта (пошук у шапці каси).</li>
               <li>Сотні рахуються у валюті операції (100 USD = 100 EUR = 100 PLN) і округлюються до найближчої: 249 → 2, 250 → 3, 50 → 1. Обмін менше 50 бонусу не дає і в лічильник операцій не йде.</li>
               {draft.minOps > 0 && (
-                <li>Видати кешбек можна, коли від останньої видачі зібрано {draft.minOps} операцій; після видачі лічильник починається з нуля. Попередні операції клієнта (до системи; вказує касир) зараховуються в перший цикл{` і дають ${fmtMoney(draft.value)} ₴ за кожну`}.</li>
+                <li>Видати кешбек можна, коли від останньої видачі зібрано {draft.minOps} операцій; після видачі лічильник починається з нуля. Попередні нарахування (вказуються при додаванні клієнта) зараховуються в перший цикл{` і дають ${fmtMoney(draft.value)} ₴ за кожне`}.</li>
               )}
               <li>Сума фіксується в момент операції: нові умови не змінюють уже нараховане.</li>
               <li>Сторно операції автоматично знімає її бонус.</li>
@@ -192,6 +192,7 @@ export default function CustomersAdmin() {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<number | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const load = () => api.get('/customers').then(({ data }) => setList(data)).catch(() => {});
   // Поріг наліпок — для підсвітки «можна видавати» в списку.
@@ -216,9 +217,17 @@ export default function CustomersAdmin() {
           <h3 className="font-semibold text-lg">
             Клієнти <span className="text-gray-400 font-normal text-sm">· {list.length} · до видачі {fmtMoney(totalBalance)} ₴</span>
           </h3>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Пошук: імʼя або телефон"
-            className="border border-gray-300 rounded px-2 py-1 text-sm w-64" />
+          <div className="flex flex-wrap gap-2">
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Пошук: імʼя або телефон"
+              className="border border-gray-300 rounded px-2 py-1 text-sm w-64" />
+            <button type="button" onClick={() => setAdding(true)}
+              className="px-3 py-1 bg-blue-700 hover:bg-blue-800 text-white text-sm font-medium rounded">+ Додати клієнта</button>
+          </div>
         </div>
+        {/* Пошук скидаємо, щоб новий клієнт був видно — він перший у списку. */}
+        {adding && (
+          <CustomerAddModal onClose={() => setAdding(false)} onAdded={() => { setAdding(false); setQ(''); load(); }} />
+        )}
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -226,7 +235,7 @@ export default function CustomersAdmin() {
                 <th className="py-1 pr-2">Клієнт</th>
                 <th className="py-1 pr-2">Телефон</th>
                 <th className="py-1 pr-2 text-right">Операцій</th>
-                <th className="py-1 pr-2 text-right" title="Операцій від останньої видачі (до першої — разом із попередніми)">З видачі</th>
+                <th className="py-1 pr-2 text-right" title="Операцій від останньої видачі (до першої — разом із попередніми нарахуваннями)">З видачі</th>
                 <th className="py-1 pr-2 text-right">Нараховано</th>
                 <th className="py-1 pr-2 text-right">Видано</th>
                 <th className="py-1 text-right">Баланс</th>
@@ -253,7 +262,7 @@ export default function CustomersAdmin() {
                       {fmtPhone(c.phone)}
                       {c.telegramLinked && <span className="ml-1 text-sky-500" title="Підключив Telegram-бота — отримує повідомлення про бонуси">✈</span>}
                     </td>
-                    <td className="py-1.5 pr-2 text-right">{c.operationsCount}{c.initialOps > 0 && <span className="text-gray-400 text-xs" title="попередніх операцій (до системи)"> +{c.initialOps}</span>}</td>
+                    <td className="py-1.5 pr-2 text-right">{c.operationsCount}{c.initialOps > 0 && <span className="text-gray-400 text-xs" title="попередніх нарахувань"> +{c.initialOps}</span>}</td>
                     <td className={`py-1.5 pr-2 text-right font-semibold ${bonusMinOps && c.opsSincePayout >= bonusMinOps ? 'text-green-600' : 'text-gray-600'}`}>
                       {c.opsSincePayout}{bonusMinOps ? ` / ${bonusMinOps}` : ''}
                     </td>
@@ -267,7 +276,7 @@ export default function CustomersAdmin() {
                 </Fragment>
               ))}
               {!shown.length && (
-                <tr><td colSpan={7} className="py-3 text-center text-gray-400">Клієнтів немає — касир додає їх у формі операції</td></tr>
+                <tr><td colSpan={7} className="py-3 text-center text-gray-400">{text ? 'Нікого не знайдено' : 'Клієнтів немає — додайте тут або в касі'}</td></tr>
               )}
             </tbody>
           </table>

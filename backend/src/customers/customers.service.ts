@@ -44,7 +44,7 @@ export class CustomersService {
       });
     const initialOps = Math.floor(Number(dto.initialOps ?? 0));
     if (!Number.isFinite(initialOps) || initialOps < 0)
-      throw new BadRequestException('Кількість попередніх операцій має бути цілим числом від 0');
+      throw new BadRequestException('Кількість попередніх нарахувань має бути цілим числом від 0');
     // Бонус за старі наліпки — знімок за поточною ставкою (лише «фіксовано за
     // операцію»: у режимі % сума старих операцій невідома).
     const cfg = await this.settings.getBonusConfig();
@@ -65,10 +65,10 @@ export class CustomersService {
     // Дробове не округлюємо мовчки — касир міг помилитися з числом.
     const n = Number(count);
     if (!Number.isInteger(n) || n < 1)
-      throw new BadRequestException('Вкажіть кількість операцій від 1');
+      throw new BadRequestException('Вкажіть кількість нарахувань від 1');
     const payouts = await this.prisma.cashMovement.count({ where: { customerId: id, cancelled: false } });
     if (payouts > 0)
-      throw new BadRequestException('Клієнт уже отримував кешбек — попередні операції можна додати лише до першої видачі');
+      throw new BadRequestException('Клієнт уже отримував кешбек — попередні нарахування можна додати лише до першої видачі');
     const cfg = await this.settings.getBonusConfig();
     const bonus = cfg.enabled ? Math.round(n * cfg.value * 100) / 100 : 0;
     return this.withBalance(await this.prisma.customer.update({
